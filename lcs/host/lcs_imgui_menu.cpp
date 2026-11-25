@@ -795,12 +795,24 @@ ImTextureID imgui_menu_upload_rgba(std::uint32_t width, std::uint32_t height, co
 }
 
 bool imgui_menu_note_message(HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept {
-    if ((!host_settings_open() && !frontend_menu_active() && !pause_menu_visible()) || !is_input_message(message)) return false;
+    const bool menu = host_settings_open() || frontend_menu_active() || pause_menu_visible();
+    // Dear ImGui captures the mouse on a button press and lets go on its release, but a press that closes the menu (a
+    // save slot, a main menu item) is released after the menu is gone. Without that release the capture stayed, so
+    // Windows sent no WM_SETCURSOR (the arrow stayed over the game until Alt-Tab) and Dear ImGui still thought the
+    // button was down (the next menu missed its first click). So the capture is let go of here, and the release still
+    // goes to Dear ImGui, for when it next draws.
+    const bool button_up = message == WM_LBUTTONUP || message == WM_RBUTTONUP || message == WM_MBUTTONUP || message == WM_XBUTTONUP;
+    const bool late_release = !menu && button_up && GetCapture() == window;
+    if ((!menu && !late_release) || !is_input_message(message)) return false;
     try {
         std::lock_guard lock(g_queue_mutex);
         // A menu that is not drawing cannot drain this.
         if (g_queue.size() < 4096u) g_queue.push_back({window, message, wparam, lparam});
     } catch (...) {
+    }
+    if (late_release) {
+        ReleaseCapture();
+        return false;  // the game sees the release too
     }
     return (message >= WM_KEYFIRST && message <= WM_KEYLAST) || (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST);
 }
