@@ -103,7 +103,11 @@ Row read_row(const fs::path &root, const std::string &game, const std::string &n
     const std::string date = date_of(directory / "DATA.BIN");
     row.line1 = "Saved game";
     row.line2 = date;
-    const std::vector<char> details = read_file(directory / kDetailsFile);
+    // Saves made by builds without this list have no details file, and their saves over a slot (always the first)
+    // leave an older one behind, so the details are used only when they are at least as new as the save.
+    const auto saved = fs::last_write_time(directory / "DATA.BIN", error);
+    const auto described = fs::last_write_time(directory / kDetailsFile, error);
+    const std::vector<char> details = !error && described >= saved ? read_file(directory / kDetailsFile) : std::vector<char>{};
     if (!details.empty()) {
         const std::string text(details.begin(), details.end());
         const std::size_t first = text.find('\n');
