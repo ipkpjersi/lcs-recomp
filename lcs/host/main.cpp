@@ -51,7 +51,6 @@ int main(int argc, char **argv) {
         } else if (arg == "--game" && i + 1 < argc) {
             game_root = argv[++i];
             elf_path = game_root / "EBOOT.ELF";
-            lcs::texture_pack_set_root(game_root.string());
         } else if (arg == "--elf" && i + 1 < argc) {
             elf_path = argv[++i];
         } else if ((arg == "--max-dispatches" || arg == "--dispatch-cap") && i + 1 < argc) {
@@ -69,6 +68,9 @@ int main(int argc, char **argv) {
             std::cerr << "Ignoring unrecognised argument \"" << arg << "\"\n";
         }
     }
+    // The main menu (saves, music, loading screens), the wheels' icon caches and the texture packs find the game
+    // folder through this, so it is set for the default "game" too, not only for --game.
+    lcs::texture_pack_set_root(game_root.string());
 
     if (const char *crash = std::getenv("LCS_CRASH_HANDLER"); crash == nullptr || *crash != '0')
         lcs::install_crash_handlers();
