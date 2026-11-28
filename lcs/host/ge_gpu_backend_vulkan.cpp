@@ -2138,6 +2138,13 @@ void cmd_present_pass(VulkanState &s, std::uint32_t image_index, VkDescriptorSet
     vkCmdBeginRenderPass(s.command, &begin, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline);
     if (source != VK_NULL_HANDLE) draw_present_layer(s, source, fitted.x, fitted.y, fitted.width, fitted.height, true);
+    // The main menu and the save list (lcs_imgui_menu_vulkan.cpp), over the game's picture but under the frame counter
+    // and F10's overlay, which stay on top, as the settings window does on Windows. The menu's painting covers the
+    // whole window, so drawn last it hid F10's overlay. Dear ImGui binds its own pipeline: ours goes back on after it.
+    if (imgui_menu_wanted()) {
+        imgui_menu_record(imgui_target(s), s.command);
+        vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline);
+    }
     if (draw_fps) {
         const std::int32_t panel_h = std::max(28, static_cast<std::int32_t>(s.swap_height / 28u));
         const std::int32_t panel_w = panel_h * static_cast<std::int32_t>(kFpsOverlayWidth / kFpsOverlayHeight);
@@ -2150,8 +2157,6 @@ void cmd_present_pass(VulkanState &s, std::uint32_t image_index, VkDescriptorSet
         draw_present_layer(s, s.present_sets[s.active_slot][kPresentSettings],
                            static_cast<std::int32_t>(s.swap_width) - panel_w - 24, 24, panel_w, panel_h, false);
     }
-    // The main menu and the save list, over everything (lcs_imgui_menu_vulkan.cpp).
-    if (imgui_menu_wanted()) imgui_menu_record(imgui_target(s), s.command);
     vkCmdEndRenderPass(s.command);
 }
 
@@ -2538,12 +2543,25 @@ bool present_guest_image(VulkanState &s, std::span<const std::byte> rgba, std::u
 }
 
 // A frame of the menus alone, while the game waits on them (the main menu, the save list): the window's image cleared
-// and Dear ImGui drawn on it. As present_guest_image, without the game's picture.
+// and Dear ImGui drawn on it, with F10's overlay and the frame counter as on the game's frames. As present_guest_image,
+// without the game's picture.
 bool present_host_image(VulkanState &s, std::string &error) {
     if (s.present_lost || (s.swapchain == VK_NULL_HANDLE && !s.swapchain_extension)) return false;
     bool copied = false;
     if (!prepare_record_slot(s, false, copied)) return false;
-    if (!ensure_swapchain(s, error)) return false;
+    if (!ensure_swapchain(s, error) || !ensure_game_sampler(s, error)) return false;
+    const Dx12FramePresentDecision decision = decide_dx12_frame_present(true);
+    const VkDeviceSize fps_bytes = static_cast<VkDeviceSize>(kFpsOverlayWidth) * kFpsOverlayHeight * 4u;
+    const VkDeviceSize settings_bytes =
+        static_cast<VkDeviceSize>(kSettingsOverlayWidth) * kSettingsOverlayHeight * 4u;
+    const VkDeviceSize fps_offset = 0u;
+    const VkDeviceSize settings_offset = align_upload(fps_bytes);
+    if (!ensure_present_staging(s, settings_offset + settings_bytes, error)) return false;
+    host_fps_note_presented_frame();
+    bool draw_fps = false;
+    bool draw_settings = false;
+    if (!prepare_overlay_uploads(s, decision, fps_offset, settings_offset, draw_fps, draw_settings, error))
+        return false;
     std::uint32_t index = 0u;
     if (!acquire_swap_image(s, index, error)) return false;
     VkCommandBufferBeginInfo begin{};
@@ -2555,7 +2573,12 @@ bool present_host_image(VulkanState &s, std::string &error) {
         error = "Vulkan host frame could not begin a command buffer";
         return false;
     }
-    cmd_present_pass(s, index, VK_NULL_HANDLE, s.swap_width, s.swap_height, false, false);
+    if (draw_fps) cmd_upload_image(s, s.fps_overlay, fps_offset, kFpsOverlayWidth, kFpsOverlayHeight);
+    if (draw_settings)
+        cmd_upload_image(s, s.settings_overlay, settings_offset, kSettingsOverlayWidth, kSettingsOverlayHeight);
+    if (draw_fps) write_present_set(s, kPresentFps, s.fps_overlay.view, s.overlay_sampler);
+    if (draw_settings) write_present_set(s, kPresentSettings, s.settings_overlay.view, s.overlay_sampler);
+    cmd_present_pass(s, index, VK_NULL_HANDLE, s.swap_width, s.swap_height, draw_fps, draw_settings);
     if (vkEndCommandBuffer(s.command) != VK_SUCCESS) {
         vkResetCommandBuffer(s.command, 0u);
         retire_acquired_present(s);
