@@ -676,7 +676,9 @@ inline StickReading interpret_stick(StickRole role, std::int16_t raw_x, std::int
         reading.move = reading.move_x != 128u || reading.move_y != 128u;
     } else if (role == StickRole::Camera) {
         reading.camera_x = std::clamp(static_cast<int>(stick_to_psp(raw_x, false)) - 128, -127, 127);
-        int camera_y = static_cast<int>(stick_to_psp(raw_y, !y_positive_up)) - 128;
+        // Up is low, as for the move stick and the PSP's own pad: the game's camera reads it that way. The other way
+        // round, pushing the stick up looked down, the opposite of the mouse. Controls.InvertCameraY still flips it.
+        int camera_y = static_cast<int>(stick_to_psp(raw_y, y_positive_up)) - 128;
         if (invert_camera_y) camera_y = -camera_y;
         reading.camera_y = std::clamp(camera_y, -127, 127);
         reading.camera = reading.camera_x != 0 || reading.camera_y != 0;
