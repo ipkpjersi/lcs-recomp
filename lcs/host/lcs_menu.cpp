@@ -30,6 +30,16 @@ bool lcs_game_invert_look() noexcept {
     return g_runtime != nullptr && g_runtime->memory().load8(0x08B562F3u) == 0u;
 }
 
+// Walls, part 1 of 2 (lcs_camera_set_axes). The follow camera's count of updates to keep a camera pulled in at a wall
+// (US 1.05: 0x08B35C74; set to 2 after a pull-in and counted down by the on-foot follow camera's update,
+// generated_unit_0059). While it or the camera stick is non-zero, the update skips the five lines that turn the camera
+// away from a wall beside the player, and runs the line of sight that pulls the camera in toward him.
+void lcs_camera_use_stick_path() noexcept {
+    if (g_runtime == nullptr) return;
+    psprecomp::GuestMemory &memory = g_runtime->memory();
+    if (memory.load32(0x08B35C74u) == 0u) memory.store32(0x08B35C74u, 1u);
+}
+
 void lcs_menu_begin() { g_pending_begin = ge_list_write_pointer(); }
 
 void lcs_menu_end() { g_pending_end = ge_list_write_pointer(); }

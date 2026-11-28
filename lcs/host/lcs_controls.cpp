@@ -279,6 +279,17 @@ bool lcs_camera_in_use() noexcept {
 void lcs_camera_set_axes(int x, int y) noexcept {
     g_axis_x.store(std::clamp(x, -127, 127), std::memory_order_relaxed);
     g_axis_y.store(std::clamp(y, -127, 127), std::memory_order_relaxed);
+    // Walls, part 1 of 2: on its own probably good enough.
+    // The follow camera pulls itself in toward the player at a wall only while its stick turns it; otherwise it turns
+    // away from walls beside him and puts the camera at its full distance, inside the wall, keeping its last place that
+    // fitted. A mouse turn is neither, so the camera stood at the wall while its heading turned on, the player walked
+    // away from it, and it caught up in a rush, at times close enough to look first person. While the mouse turns the
+    // camera on foot, and 300 ms after (a slow hand's frames without a count), the update takes the stick's path. This
+    // runs at each pad read, before the frame's camera update.
+    const std::int64_t last = g_last_mouse_camera_ms.load(std::memory_order_relaxed);
+    if (last != 0 && now_ms() - last <= 300 && lcs_camera_hook_enabled() && !lcs_player_in_vehicle() &&
+        !lcs_menu_active())
+        lcs_camera_use_stick_path();
 }
 
 std::uint32_t lcs_accelerate_pad_offset() noexcept {
