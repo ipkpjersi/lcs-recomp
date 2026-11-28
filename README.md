@@ -216,7 +216,7 @@ camera still turns toward where you walk, as on the PSP.
 
 The game's own Invert Look (pause menu, Controls) and `InvertCameraY`
 in `[Controls]` each invert looking up and down, for the mouse and the
-controller alike. Both on cancel out.
+controller alike. Either one on, or both, inverts it.
 
 | Binding | Default | Action |
 | --- | --- | --- |

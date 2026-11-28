@@ -638,7 +638,10 @@ HostInputState display_window_input() {
         input.camera_x = camera_response(mouse_dx);
         input.camera_y = camera_response(-mouse_dy);
         if (capture) lcs_add_mouse_camera_delta(mouse_dx, mouse_dy);
-        if (controls.invert_camera_y) input.camera_y = -input.camera_y;
+        // The game flips what it reads for its own Invert Look, so InvertCameraY only flips it when that is off: either
+        // one inverts, and both don't cancel out.
+        const bool invert_stick = controls.invert_camera_y && !lcs_game_invert_look();
+        if (invert_stick) input.camera_y = -input.camera_y;
     }
 
     static int wheel_hold = 0;
@@ -694,7 +697,7 @@ HostInputState display_window_input() {
                                  StickRole role) {
         const StickReading reading = interpret_stick(
             role, SDL_GameControllerGetAxis(g_pad, x_axis), SDL_GameControllerGetAxis(g_pad, y_axis),
-            false, controls.invert_camera_y);
+            false, controls.invert_camera_y && !lcs_game_invert_look());
         if (reading.move) {
             input.analog_x = reading.move_x;
             input.analog_y = reading.move_y;

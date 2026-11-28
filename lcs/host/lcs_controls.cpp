@@ -95,12 +95,11 @@ static float take_mouse_angle(std::atomic<std::int32_t> &counts, float sign) noe
     return sign * static_cast<float>(delta) * radians_per_count;
 }
 
-// Up is up for the mouse unless the game's own Invert Look or Controls.InvertCameraY is on, as for the stick, which goes
-// through the game: either one inverts it, and both together cancel out. Read each time, so the game's setting applies
-// at once.
+// Up is up for the mouse unless the game's own Invert Look or Controls.InvertCameraY is on, as for the stick:
+// either one, or both, inverts it. Read each time, so the game's setting applies at once.
 static float pitch_sign() noexcept {
     const LcsConfiguration &config = lcs_render_configuration();
-    const bool inverted = (config.initialized && config.controls.invert_camera_y) != lcs_game_invert_look();
+    const bool inverted = (config.initialized && config.controls.invert_camera_y) || lcs_game_invert_look();
     return inverted ? 1.0f : -1.0f;
 }
 
