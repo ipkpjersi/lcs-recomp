@@ -5,6 +5,7 @@
 #include "lcs_profile.hpp"
 #include "display_window.hpp"
 #include "lcs_audio_output.hpp"
+#include "lcs_frontend_music.hpp"
 #include "ge_gpu_backend.hpp"
 #include "ge_renderer.hpp"
 #include "lcs_perf_log.hpp"
@@ -157,6 +158,7 @@ int main(int argc, char **argv) {
             std::cout << "Runtime stopped: " << runtime.stop_reason() << "\n";
         }
         lcs::audio_output_shutdown();
+        lcs::frontend_music_shutdown();
         const bool completed_duration = runtime.stopped() &&
             runtime.stop_reason().rfind("Wall-clock limit reached", 0) == 0;
         if (!lcs::stress_test_finish(completed_duration)) return 2;

@@ -45,6 +45,10 @@ constexpr double kFadeInSeconds = 0.5, kFadeOutSeconds = 1.0;
 
 std::atomic<int> g_track{kOff};
 std::atomic<bool> g_stop{false};
+// The game is closing: no fade, and nothing queued is waited for.
+std::atomic<bool> g_quit{false};
+// Never destroyed: a std::thread still running when destroyed would end the program.
+std::thread *g_thread = nullptr;
 
 int track_index(const std::string &value) {
     for (int i = 0; i < static_cast<int>(std::size(kTracks)); ++i) {
@@ -107,6 +111,7 @@ void play() {
         Block &block = blocks[next];
         if ((block.header.dwFlags & WHDR_PREPARED) != 0u) {
             if ((block.header.dwFlags & WHDR_DONE) == 0u) {
+                if (g_quit.load()) break;
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 continue;
             }
@@ -117,6 +122,7 @@ void play() {
             fade_from = played;
         }
         if (fading && played - fade_from >= static_cast<std::uint64_t>(kFadeOutSeconds * kRate)) break;
+        if (g_quit.load()) break;
 
         const int wanted = g_track.load();
         if (wanted != current) {
@@ -149,9 +155,10 @@ void play() {
         waveOutWrite(device, &block.header, sizeof(block.header));
         next = (next + 1u) % kBlocks;
     }
-    // What's already queued is the end of the fade.
+    // What's already queued is the end of the fade, unless the game is closing.
     for (Block &block : blocks) {
-        while ((block.header.dwFlags & WHDR_PREPARED) != 0u && (block.header.dwFlags & WHDR_DONE) == 0u) {
+        while (!g_quit.load() && (block.header.dwFlags & WHDR_PREPARED) != 0u &&
+               (block.header.dwFlags & WHDR_DONE) == 0u) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
     }
@@ -169,12 +176,18 @@ void frontend_music_start(const std::string &track) {
     static std::atomic<bool> started{false};
     frontend_music_select(track);
     if (started.exchange(true)) return;
-    std::thread(play).detach();
+    g_thread = new std::thread(play);
 }
 
 void frontend_music_select(const std::string &track) { g_track.store(track_index(track)); }
 
 void frontend_music_stop() { g_stop.store(true); }
+
+void frontend_music_shutdown() {
+    g_quit.store(true);
+    g_stop.store(true);
+    if (g_thread != nullptr && g_thread->joinable()) g_thread->join();
+}
 
 }  // namespace lcs
 
@@ -185,6 +198,7 @@ namespace lcs {
 void frontend_music_start(const std::string &) {}
 void frontend_music_select(const std::string &) {}
 void frontend_music_stop() {}
+void frontend_music_shutdown() {}
 
 }  // namespace lcs
 

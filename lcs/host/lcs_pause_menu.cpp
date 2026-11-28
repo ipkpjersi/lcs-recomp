@@ -331,13 +331,31 @@ void pause_menu_draw() {
             }
         }
     }
-    // Over the game's own row, leaving its hints to the right of it. Where the game puts that row follows the window's
-    // shape in a straight line, measured from 1.1:1 up to 2.37:1, past which it stops widening and stays centred.
-    const float aspect = std::min(size.x / size.y, 2.37f);
-    const float frame = size.y * aspect, side = (size.x - frame) * 0.5f;
-    const float top = size.y * (0.4994f + 0.1382f * aspect), bottom = size.y * (0.5015f + 0.2084f * aspect);
+    // Over the game's own row, leaving its hints to the right of it. The game draws that row at the same height in its
+    // picture, from 83.5% (below the light line along its top) to 99.5% of it, so it is found from where the renderer
+    // puts the picture in the window: a picture of another shape than the window's has bars above and below it, or at
+    // its sides. (Measured against the window's shape alone, it only lined up when the picture was about 21:9, as with
+    // Desktop on an ultrawide monitor.) The game's menu widens with the picture up to 2.37:1, past which it stays
+    // centred.
+    const LcsConfiguration &config = lcs_render_configuration();
+    const InternalResolutionDimensions rendered = resolve_internal_resolution(config.rendering);
+    const PresentationRectangle picture = calculate_presentation_rectangle(
+        static_cast<std::uint32_t>(std::max(1.0f, size.x)), static_cast<std::uint32_t>(std::max(1.0f, size.y)),
+        rendered.width, rendered.height, config.display.aspect_mode, config.display.integer_scale);
+    const float picture_x = static_cast<float>(picture.x), picture_y = static_cast<float>(picture.y);
+    const float picture_w = static_cast<float>(std::max(1, picture.width));
+    const float picture_h = static_cast<float>(std::max(1, picture.height));
+    const float aspect = std::min(picture_w / picture_h, 2.37f);
+    const float frame = picture_h * aspect, side = picture_x + (picture_w - frame) * 0.5f;
+    const float top = picture_y + picture_h * 0.835f, bottom = picture_y + picture_h * 0.9954f;
     const float left = side + frame * 0.02f, right = side + frame * 0.70f;
-    draw->AddRectFilled(ImVec2(left, top + 2.0f), ImVec2(right, bottom - 2.0f), IM_COL32(6, 6, 8, 255));
+    // Over one of the game's pages the cover reaches past the pages, to 76%: the game's longest name ("language") ends
+    // at about 71%, and its hints start at about 78%. Our own pages (States, Settings, Quit) cover the game's row
+    // themselves and put their hints closer, so there it stops at 70%. It is the colour of the game's own panel, so
+    // where they meet doesn't show.
+    const bool game_page = page < 0 || kPages[page].tab > 0;
+    const float cover_right = side + frame * (game_page ? 0.76f : 0.70f);
+    draw->AddRectFilled(ImVec2(left, top + 2.0f), ImVec2(cover_right, bottom - 2.0f), IM_COL32(10, 10, 14, 255));
     float height = (bottom - top) * 0.34f;
     float gap = height * 0.62f;
     float total = -gap;

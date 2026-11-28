@@ -12,5 +12,8 @@ void frontend_music_start(const std::string &track);
 void frontend_music_select(const std::string &track);
 // Fades out and ends.
 void frontend_music_stop();
+// Main thread, when the game closes: ends the music at once and waits for its thread, which decodes with FFmpeg and
+// would otherwise still be running while the process ends.
+void frontend_music_shutdown();
 
 }  // namespace lcs
