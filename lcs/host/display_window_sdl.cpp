@@ -7,6 +7,8 @@
 #include "lcs_menu.hpp"
 #include "lcs_mouse.hpp"
 #include "lcs_display_menu.hpp"
+#include "lcs_frontend_menu.hpp"
+#include "lcs_imgui_menu.hpp"
 #include "lcs_key_bindings.hpp"
 #include "lcs_state.hpp"
 #include "lcs_render_config.hpp"
@@ -145,6 +147,7 @@ void pump_events() noexcept {
     apply_fullscreen_request();
     SDL_Event event;
     while (SDL_PollEvent(&event) == 1) {
+        imgui_menu_note_event(event);  // the main menu and the save list's copy, for the render thread
         if (event.type == SDL_QUIT) g_closed = true;
         else if (event.type == SDL_KEYDOWN && event.key.repeat == 0 &&
                  event.key.keysym.scancode == SDL_SCANCODE_F10) {
@@ -188,6 +191,12 @@ void pump_events() noexcept {
             g_focused = false;
         else if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE)
             g_closed = true;
+    }
+    if (g_window != nullptr) {
+        int width = 0;
+        int height = 0;
+        SDL_GetWindowSize(g_window, &width, &height);
+        imgui_menu_note_window_size(width, height);
     }
 }
 
@@ -579,7 +588,8 @@ HostInputState display_window_input() {
     const std::int32_t mouse_dx = g_mouse_dx.exchange(0, std::memory_order_relaxed);
     const std::int32_t mouse_dy = g_mouse_dy.exchange(0, std::memory_order_relaxed);
     const bool focused = g_window != nullptr && g_focused;
-    const bool menu = lcs_menu_active();
+    // The game's own menus, and the main menu and the save list over the game: the cursor shows and is free.
+    const bool menu = lcs_menu_active() || frontend_menu_active();
     const bool in_game = lcs_camera_in_use() && !menu;
     const bool minimized = g_window != nullptr &&
                            (SDL_GetWindowFlags(g_window) & SDL_WINDOW_MINIMIZED) != 0;

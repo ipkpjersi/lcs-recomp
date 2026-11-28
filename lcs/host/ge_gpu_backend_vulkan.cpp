@@ -3,6 +3,7 @@
 #if defined(LCS_VULKAN_GE_BACKEND)
 
 #include "lcs_display_menu.hpp"
+#include "lcs_imgui_menu.hpp"
 #include "lcs_render_config.hpp"
 #include "lcs_runtime_log.hpp"
 #include "vulkan/ge_spv.hpp"
@@ -2101,6 +2102,23 @@ void draw_present_layer(VulkanState &s, VkDescriptorSet set, std::int32_t x, std
     vkCmdDraw(s.command, 3u, 1u, 0u, 0u);
 }
 
+// What the menus draw with: the device, and the pass below, which they draw into last.
+ImguiVulkanTarget imgui_target(const VulkanState &s) noexcept {
+    ImguiVulkanTarget target;
+    target.instance = s.instance;
+    target.physical = s.physical;
+    target.device = s.device;
+    target.queue_family = s.queue_family;
+    target.queue = s.queue;
+    target.render_pass = s.present_pass;
+    // Dear ImGui keeps vertex buffers per image: enough for every frame that can still be on the GPU.
+    target.image_count = std::max(static_cast<std::uint32_t>(s.swap_images.size()), kFramesInFlight + 1u);
+    target.width = s.swap_width;
+    target.height = s.swap_height;
+    return target;
+}
+
+// With no source, only the menus are drawn, on black (present_host_image).
 void cmd_present_pass(VulkanState &s, std::uint32_t image_index, VkDescriptorSet source,
                       std::uint32_t source_width, std::uint32_t source_height, bool draw_fps,
                       bool draw_settings) {
@@ -2119,7 +2137,7 @@ void cmd_present_pass(VulkanState &s, std::uint32_t image_index, VkDescriptorSet
     begin.pClearValues = &clear;
     vkCmdBeginRenderPass(s.command, &begin, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline);
-    draw_present_layer(s, source, fitted.x, fitted.y, fitted.width, fitted.height, true);
+    if (source != VK_NULL_HANDLE) draw_present_layer(s, source, fitted.x, fitted.y, fitted.width, fitted.height, true);
     if (draw_fps) {
         const std::int32_t panel_h = std::max(28, static_cast<std::int32_t>(s.swap_height / 28u));
         const std::int32_t panel_w = panel_h * static_cast<std::int32_t>(kFpsOverlayWidth / kFpsOverlayHeight);
@@ -2132,6 +2150,8 @@ void cmd_present_pass(VulkanState &s, std::uint32_t image_index, VkDescriptorSet
         draw_present_layer(s, s.present_sets[s.active_slot][kPresentSettings],
                            static_cast<std::int32_t>(s.swap_width) - panel_w - 24, 24, panel_w, panel_h, false);
     }
+    // The main menu and the save list, over everything (lcs_imgui_menu_vulkan.cpp).
+    if (imgui_menu_wanted()) imgui_menu_record(imgui_target(s), s.command);
     vkCmdEndRenderPass(s.command);
 }
 
@@ -2499,6 +2519,64 @@ bool present_guest_image(VulkanState &s, std::span<const std::byte> rgba, std::u
         vkResetCommandBuffer(s.command, 0u);
         retire_acquired_present(s);
         error = "Vulkan guest present submit failed";
+        return false;
+    }
+    const VkResult presented = queue_present(s);
+    FlightSlot &submitted = s.slots[(s.next_slot + kFramesInFlight - 1u) % kFramesInFlight];
+    if (submitted.fence != VK_NULL_HANDLE)
+        vkWaitForFences(s.device, 1u, &submitted.fence, VK_TRUE, ~std::uint64_t{0});
+    bool ignored = false;
+    retire_slot(s, submitted, false, ignored);
+    vkResetCommandBuffer(s.command, 0u);
+    if (presented == VK_ERROR_OUT_OF_DATE_KHR) s.swapchain_dirty = true;
+    if (presented == VK_ERROR_DEVICE_LOST) s.present_lost = true;
+    if (presented != VK_SUCCESS && presented != VK_SUBOPTIMAL_KHR) {
+        error = "vkQueuePresentKHR failed";
+        return false;
+    }
+    return true;
+}
+
+// A frame of the menus alone, while the game waits on them (the main menu, the save list): the window's image cleared
+// and Dear ImGui drawn on it. As present_guest_image, without the game's picture.
+bool present_host_image(VulkanState &s, std::string &error) {
+    if (s.present_lost || (s.swapchain == VK_NULL_HANDLE && !s.swapchain_extension)) return false;
+    bool copied = false;
+    if (!prepare_record_slot(s, false, copied)) return false;
+    if (!ensure_swapchain(s, error)) return false;
+    std::uint32_t index = 0u;
+    if (!acquire_swap_image(s, index, error)) return false;
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (vkResetCommandBuffer(s.command, 0u) != VK_SUCCESS ||
+        vkBeginCommandBuffer(s.command, &begin) != VK_SUCCESS) {
+        retire_acquired_present(s);
+        error = "Vulkan host frame could not begin a command buffer";
+        return false;
+    }
+    cmd_present_pass(s, index, VK_NULL_HANDLE, s.swap_width, s.swap_height, false, false);
+    if (vkEndCommandBuffer(s.command) != VK_SUCCESS) {
+        vkResetCommandBuffer(s.command, 0u);
+        retire_acquired_present(s);
+        error = "Vulkan host frame command buffer failed";
+        return false;
+    }
+    if (index >= s.present_semaphores.size()) {
+        vkResetCommandBuffer(s.command, 0u);
+        retire_acquired_present(s);
+        error = "Vulkan host frame semaphore is missing";
+        return false;
+    }
+    SubmitPresent present_sync{};
+    present_sync.acquire = s.acquire_semaphores[s.active_slot];
+    present_sync.present = s.present_semaphores[index];
+    s.present_image_index = index;
+    s.present_recorded = true;
+    if (submit_recorded(s, &present_sync) != VK_SUCCESS) {
+        vkResetCommandBuffer(s.command, 0u);
+        retire_acquired_present(s);
+        error = "Vulkan host frame submit failed";
         return false;
     }
     const VkResult presented = queue_present(s);
@@ -3930,8 +4008,26 @@ void ge_gpu_backend_display_logical_size(std::uint32_t &width, std::uint32_t &he
     height = s.display_logical_height;
 }
 
-bool ge_gpu_backend_supports_host_frame() noexcept { return false; }
-bool ge_gpu_backend_present_host_frame() noexcept { return false; }
+bool ge_gpu_backend_supports_host_frame() noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    return s.enabled && s.swapchain_extension && !s.present_lost;
+}
+
+bool ge_gpu_backend_present_host_frame() noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    if (!s.enabled) return false;
+    std::string error;
+    const bool presented = present_host_image(s, error);
+    if (!presented && !error.empty()) {
+        static std::uint64_t failures = 0u;
+        ++failures;
+        if (failures <= 5u || (failures % 300u) == 0u)
+            std::cerr << "[vulkan] " << error << " failures=" << failures << '\n';
+    }
+    return presented;
+}
 
 static void bump_epochs(VulkanState &s) noexcept {
     if (++s.frame_epoch == 0u) s.frame_epoch = 1u;

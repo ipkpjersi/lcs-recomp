@@ -1,7 +1,7 @@
 #pragma once
 // The list of saves. The game asks the PSP's system to show one, so the player picks one of its slots, and then goes on
-// with the name the system hands back. This draws that list. Where there is no way to draw it (the stress modes, other
-// platforms), the game gets the name it suggested, as a single slot.
+// with the name the system hands back. This draws that list. Where there is no way to draw it (the stress modes, a
+// renderer that can't draw frames of its own), the game gets the name it suggested, as a single slot.
 
 #include <cstdint>
 #include <filesystem>

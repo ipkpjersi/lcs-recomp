@@ -1,7 +1,5 @@
 #include "lcs_frontend_menu.hpp"
 
-#if defined(_WIN32)
-
 #include "display_window.hpp"
 #include "lcs_controls.hpp"
 #include "lcs_display_menu.hpp"
@@ -446,7 +444,10 @@ void start() {
     }
     if (lcs_state_latest_slot() >= 0) g_items.push_back({"Load State", Item::LoadState});
     g_items.push_back({"New Game", Item::NewGame});
+#if defined(_WIN32)
+    // The settings window is Windows only for now: elsewhere F10 has the simple overlay.
     g_items.push_back({"Options", Item::Options});
+#endif
     g_items.push_back({"Quit Game", Item::Quit});
     // Options shows the settings: the trainer's pages only make sense once a game is running.
     opts::tab_hidden = [](const std::string &page) {
@@ -672,23 +673,3 @@ const std::vector<FrontendArtChoice> &frontend_art_choices() {
 }
 
 }  // namespace lcs
-
-#else
-
-namespace lcs {
-
-bool frontend_menu_active() noexcept { return false; }
-bool frontend_menu_tick(psprecomp::Runtime &, std::uint32_t) { return false; }
-void frontend_menu_draw() {}
-bool frontend_hide_saves() noexcept { return false; }
-std::uint32_t frontend_boot_pad(std::uint32_t held) noexcept { return held; }
-void frontend_note_texture(const psprecomp::GuestMemory &, const std::array<std::uint32_t, 256> &, const GeGpuDrawDescriptor &,
-                           std::span<const std::byte>) noexcept {}
-const std::vector<FrontendArtChoice> &frontend_art_choices() {
-    static const std::vector<FrontendArtChoice> none;
-    return none;
-}
-
-}  // namespace lcs
-
-#endif

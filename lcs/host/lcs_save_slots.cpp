@@ -1,7 +1,5 @@
 #include "lcs_save_slots.hpp"
 
-#if defined(_WIN32)
-
 #include "display_window.hpp"
 #include "ge_gpu_backend.hpp"
 #include "lcs_controls.hpp"
@@ -84,8 +82,12 @@ std::string date_of(const fs::path &file) {
     if (error) return {};
     const std::time_t seconds = std::chrono::system_clock::to_time_t(std::chrono::clock_cast<std::chrono::system_clock>(written));
     std::tm parts{};
+#if defined(_WIN32)
     localtime_s(&parts, &seconds);
-    char text[32];
+#else
+    localtime_r(&seconds, &parts);
+#endif
+    char text[64];
     std::snprintf(text, sizeof(text), "%04d/%02d/%02d %02d:%02d", parts.tm_year + 1900, parts.tm_mon + 1, parts.tm_mday, parts.tm_hour, parts.tm_min);
     return text;
 }
@@ -393,18 +395,3 @@ void save_slots_draw() {
 }
 
 }  // namespace lcs
-
-#else
-
-namespace lcs {
-
-SlotOutcome save_slots_utility(psprecomp::Runtime &, std::uint32_t) { return SlotOutcome::Proceed; }
-void save_slots_open_for_load(const std::filesystem::path &, const std::string &) {}
-SlotOutcome save_slots_step_for_load(psprecomp::Runtime &) { return SlotOutcome::Cancelled; }
-bool save_slots_open() noexcept { return false; }
-void save_slots_draw() {}
-void save_slots_note_saved(psprecomp::Runtime &, std::uint32_t, const std::filesystem::path &) {}
-
-}  // namespace lcs
-
-#endif

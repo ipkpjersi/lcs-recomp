@@ -12,10 +12,15 @@ if(WIN32)
         ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
         ${IMGUI_DIR}/backends/imgui_impl_dx12.cpp ${IMGUI_DIR}/backends/imgui_impl_win32.cpp)
 else()
-    # The settings menu is DX12 only: other builds keep the simple overlay in lcs_display_menu.cpp.
+    # The settings menu is DX12 only: other builds keep the simple overlay in lcs_display_menu.cpp. The main menu and
+    # the save list are drawn with Dear ImGui on Vulkan as well (lcs_imgui_menu_vulkan.cpp).
+    set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui)
     list(REMOVE_ITEM HOST_SOURCES
         ${CMAKE_CURRENT_SOURCE_DIR}/host/lcs_settings.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/host/lcs_settings_menu.cpp)
+    list(APPEND HOST_SOURCES
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+        ${IMGUI_DIR}/backends/imgui_impl_vulkan.cpp)
 endif()
 add_library(lcs_host OBJECT ${HOST_SOURCES})
 add_executable(LCSNative host/main.cpp)
@@ -23,6 +28,8 @@ target_link_libraries(LCSNative PRIVATE lcs_host)
 target_include_directories(lcs_host PUBLIC host)
 if(WIN32)
     target_include_directories(lcs_host PRIVATE ${FFMPEG_DIR}/include ${IMGUI_DIR})
+else()
+    target_include_directories(lcs_host PRIVATE ${IMGUI_DIR})
 endif()
 target_link_libraries(lcs_host PUBLIC psprecomp_core)
 

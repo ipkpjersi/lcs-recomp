@@ -34,7 +34,9 @@ selection; negative values keep textures sharper at a distance.
 
 ## Main menu
 
-On Windows the game opens on a main menu: Continue, Load Game, Load State (see Save states), New Game, Options and Quit Game. Continue loads your newest save. Everything it shows and plays comes from your own game files at runtime, and nothing from the game is included here. To go straight to the game instead, turn off F10, Display, Show the main menu.
+The game opens on a main menu: Continue, Load Game, Load State (see Save states), New Game, Options and Quit Game. Continue loads your newest save. Everything it shows and plays comes from your own game files at runtime, and nothing from the game is included here. To go straight to the game instead, turn off F10, Display, Show the main menu, or set `SkipMainMenu=true` in the `[Display]` section of `LCSNative.ini`.
+
+On Linux the menu has no Options and no music yet: the settings window is Windows only, and F10 there has the simple overlay.
 
 **Music** is the game's opening theme. F10, Display, Music also has the finale, the ending, or off. It follows the master volume.
 
@@ -44,7 +46,7 @@ To use your own images, put PNG files in `lcs/game/MENUART/`, or `game/MENUART/`
 
 ## Saves
 
-The game has 8 save slots. Walk onto the save disc at a safehouse to choose one. The game's own Load and Delete, in the pause menu's Game page, use the same list. Saves are in `lcs/game/PSP/SAVEDATA/`, in the game's own format, with a `SLOTINFO.TXT` beside each one for the list to show. On Linux the list isn't drawn yet, and the game uses a single slot.
+The game has 8 save slots. Walk onto the save disc at a safehouse to choose one. The game's own Load and Delete, in the pause menu's Game page, use the same list. Saves are in `lcs/game/PSP/SAVEDATA/`, in the game's own format, with a `SLOTINFO.TXT` beside each one for the list to show. The list is the same on Windows and Linux.
 
 ## Save states
 

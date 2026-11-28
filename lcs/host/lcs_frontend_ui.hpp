@@ -1,7 +1,5 @@
 #pragma once
-// What the screens drawn before and around the game share: the painting and the game's font. Windows only.
-
-#if defined(_WIN32)
+// What the screens drawn before and around the game share: the painting and the game's font.
 
 #include "imgui.h"
 
@@ -23,5 +21,3 @@ inline constexpr ImU32 kFrontendNormal = IM_COL32(245, 245, 245, 255);
 inline constexpr ImU32 kFrontendDim = IM_COL32(205, 205, 205, 255);
 
 }  // namespace lcs
-
-#endif
