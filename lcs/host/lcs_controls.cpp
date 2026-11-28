@@ -55,11 +55,21 @@ bool lcs_frame_limiter_unlocked() noexcept {
     return config.initialized && config.timing.frame_rate > 30u;
 }
 
+// The mouse turns the camera itself for this long after it last moved; then the game's own camera has it again, which
+// swings it back behind the vehicle (the PSP had no second stick). Behind a vehicle that is 1.5 s by default
+// (Controls.CarCameraReturn); on foot half a second, as before. The right stick and Center camera give the camera back
+// at once (lcs_mouse_camera_release). On foot the game's camera still turns toward where the player walks:
+// that isn't the turn this replaces.
 static bool mouse_camera_active() noexcept {
     if (!lcs_camera_hook_enabled()) return false;
     const std::int64_t last = g_last_mouse_camera_ms.load(std::memory_order_relaxed);
-    return last != 0 && now_ms() - last <= 500;
+    if (last == 0) return false;
+    const LcsConfiguration &config = lcs_render_configuration();
+    const std::int32_t tenths = config.initialized && lcs_player_in_vehicle() ? config.controls.car_camera_return_tenths : 5;
+    return tenths < 0 || now_ms() - last <= static_cast<std::int64_t>(tenths) * 100;
 }
+
+void lcs_mouse_camera_release() noexcept { g_last_mouse_camera_ms.store(0, std::memory_order_relaxed); }
 
 void lcs_add_mouse_camera_delta(int dx, int dy) noexcept {
     if (dx == 0 && dy == 0) return;

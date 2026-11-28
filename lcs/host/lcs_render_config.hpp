@@ -176,6 +176,9 @@ struct ControlsConfiguration {
     bool camera_stick{true};
     std::uint32_t mouse_sensitivity{12u};
     std::uint32_t camera_smoothing{50u};
+    // How long after the mouse stops before the game's own camera turns the camera behind a vehicle again, in tenths of
+    // a second; < 0: never. 1.5 s (it was half a second, as on foot still).
+    std::int32_t car_camera_return_tenths{15};
     bool invert_camera_y{false};
     std::uint32_t ped_camera_up_limit_degrees{45u};
     bool modern_control_scheme{false};

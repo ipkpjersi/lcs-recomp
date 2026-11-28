@@ -577,6 +577,8 @@ HostInputState display_window_input() {
 
     HostInputState input{};
     const auto publish = [&]() -> HostInputState {
+        // Center camera on foot: the game's camera turns it, not the mouse (in a vehicle LT is also the brake).
+        if ((input.buttons & kPspLTrigger) != 0u && !lcs_player_in_vehicle()) lcs_mouse_camera_release();
         lcs_camera_set_axes(input.camera_x, input.camera_y);
         // While free-aiming: no sprint and no weapon switch (on foot, Cross and the d-pad's left and right).
         if (lcs_free_aim_active()) input.buttons &= ~(kPspCross | kPspLeft | kPspRight);
@@ -700,6 +702,7 @@ HostInputState display_window_input() {
         if (reading.camera) {
             input.camera_x = reading.camera_x;
             input.camera_y = reading.camera_y;
+            lcs_mouse_camera_release();
         }
     };
     apply_stick(SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, controls.bindings.left_stick);

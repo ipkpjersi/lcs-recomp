@@ -608,6 +608,8 @@ HostInputState display_window_input() {
         weapon_wheel_input(g_weapon_key_held || g_weapon_pad_held,
                            !lcs_player_in_vehicle() && lcs_camera_in_use() && !lcs_free_aim_active() && !lcs_menu_active() &&
                                !frontend_menu_active() && !host_settings_open());
+        // Center camera on foot: the game's camera turns it, not the mouse (in a vehicle LT is also the brake).
+        if ((input.buttons & kPspLTrigger) != 0u && !lcs_player_in_vehicle()) lcs_mouse_camera_release();
         lcs_camera_set_axes(input.camera_x, input.camera_y);
         // While free-aiming: no sprint and no weapon switch (on foot, Cross and the d-pad's left and right).
         if (lcs_free_aim_active()) input.buttons &= ~(kPspCross | kPspLeft | kPspRight);
@@ -797,6 +799,7 @@ HostInputState display_window_input() {
                 if (reading.camera) {
                     input.camera_x = reading.camera_x;
                     input.camera_y = reading.camera_y;
+                    lcs_mouse_camera_release();
                 }
             };
             apply_stick(pad.gamepad.lx, pad.gamepad.ly, controls.bindings.left_stick);

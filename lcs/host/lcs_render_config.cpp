@@ -464,6 +464,17 @@ void apply_controls_key(LcsConfiguration &config, const std::string &key,
             warning(config, line, "Controls.CameraSmoothing must be between 0 and 100");
         return;
     }
+    if (key == "carcamerareturn") {
+        float seconds = 0.0f;
+        if (lowercase_copy(std::string(value)) == "never") {
+            config.controls.car_camera_return_tenths = -1;
+        } else if (parse_float(value, 0.0f, 60.0f, seconds)) {
+            config.controls.car_camera_return_tenths = static_cast<std::int32_t>(std::lround(seconds * 10.0f));
+        } else {
+            warning(config, line, "Controls.CarCameraReturn expects seconds (0 to 60) or Never");
+        }
+        return;
+    }
     if (key == "invertcameray") {
         if (!parse_bool(value, config.controls.invert_camera_y))
             warning(config, line, "Controls.InvertCameraY expects true/false");

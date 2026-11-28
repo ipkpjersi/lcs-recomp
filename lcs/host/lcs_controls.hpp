@@ -8,6 +8,9 @@ namespace lcs {
 [[nodiscard]] int lcs_camera_axis_x() noexcept;
 [[nodiscard]] int lcs_camera_axis_y() noexcept;
 void lcs_camera_set_axes(int x, int y) noexcept;
+// The right stick moved, or Center camera was pressed: the game's own camera has the camera again at once, instead of
+// after the mouse's return time.
+void lcs_mouse_camera_release() noexcept;
 [[nodiscard]] bool lcs_camera_in_use() noexcept;
 [[nodiscard]] bool lcs_player_aiming() noexcept;
 [[nodiscard]] bool lcs_auto_aim() noexcept;

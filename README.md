@@ -207,6 +207,13 @@ commented in that file. F10 opens host settings. F11 toggles
 fullscreen. Moving the mouse looks around. A controller button
 takes the same action names.
 
+Behind a vehicle the mouse camera stays where you put it, and goes
+back behind the vehicle 1.5 seconds after the mouse stops (it went
+back after half a second before). `CarCameraReturn` in `[Controls]`
+sets that time, in seconds, or `Never`. The right stick and
+`CenterCamera` give the camera back to the game at once. On foot the
+camera still turns toward where you walk, as on the PSP.
+
 | Binding | Default | Action |
 | --- | --- | --- |
 | `MoveForward` | W | On foot, move forward. In a vehicle, accelerate. |
