@@ -214,8 +214,8 @@ takes the same action names.
 | `MoveLeft` | A | Move or steer left. |
 | `MoveRight` | D | Move or steer right. |
 | `Walk` | Left Alt | Shorter steps. |
-| `Sprint` | Space | Run on foot. Not sent in a vehicle. |
-| `Jump` | Left Shift, Right Shift | Jump. In a vehicle the game reads this as the brake. |
+| `Sprint` | Left Shift, Right Shift | Run on foot. Not sent in a vehicle. |
+| `Jump` | Space | Jump. Not sent in a vehicle, where Space is the handbrake and S brakes. |
 | `Attack` | Left mouse button | Attack or fire. |
 | `Aim` | Right mouse button | Aim on foot. Not sent in a vehicle. |
 | `CenterCamera` | H, middle mouse button | Put the camera behind you. Also picks up a weapon. |

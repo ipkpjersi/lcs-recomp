@@ -173,7 +173,9 @@ inline const char *bind_action_name(BindAction action) noexcept {
 inline std::uint32_t action_buttons(BindAction action, bool driving) noexcept {
     switch (action) {
     case BindAction::Sprint: return driving ? 0u : kPspCross;
-    case BindAction::Jump: return kPspSquare;
+    // Not from the keyboard in a vehicle: the game reads Square there as the brake, which is S, and Space (the
+    // handbrake) would brake too, as in a PC driving game. The controller's X still brakes.
+    case BindAction::Jump: return driving ? 0u : kPspSquare;
     case BindAction::EnterVehicle: return kPspTriangle;
     case BindAction::Attack: return kPspCircle;
     case BindAction::Aim: return driving ? 0u : kPspRTrigger;
@@ -205,8 +207,9 @@ inline ControlBindings default_control_bindings() {
     add(BindAction::MoveLeft, {HostKey::A});
     add(BindAction::MoveRight, {HostKey::D});
     add(BindAction::Walk, {HostKey::LeftAlt});
-    add(BindAction::Sprint, {HostKey::Space});
-    add(BindAction::Jump, {HostKey::LeftShift, HostKey::RightShift});
+    // Shift runs and Space jumps, as in GTA III, Vice City, IV and V on PC (San Andreas had them the other way).
+    add(BindAction::Sprint, {HostKey::LeftShift, HostKey::RightShift});
+    add(BindAction::Jump, {HostKey::Space});
     add(BindAction::EnterVehicle, {HostKey::F, HostKey::Enter});
     add(BindAction::Attack, {HostKey::MouseLeft});
     add(BindAction::Aim, {HostKey::MouseRight});
