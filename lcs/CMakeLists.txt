@@ -62,7 +62,26 @@ else()
     find_package(Threads REQUIRED)
     target_compile_definitions(lcs_host PRIVATE LCS_VULKAN_GE_BACKEND=1)
     target_link_libraries(lcs_host PUBLIC
-        PkgConfig::FFMPEG PkgConfig::SDL2 PkgConfig::VULKAN Threads::Threads)
+        PkgConfig::FFMPEG PkgConfig::SDL2 PkgConfig::VULKAN Threads::Threads ${CMAKE_DL_LIBS})
+    include(CheckLibraryExists)
+    check_library_exists(execinfo backtrace "" LCS_LIBEXECINFO)
+    if(LCS_LIBEXECINFO)
+        target_link_libraries(lcs_host PUBLIC execinfo)
+    endif()
+    # libdw's process maps are Linux-specific. The BSDs still get symbol names without file and line.
+    set(LCS_USE_LIBDW FALSE)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        pkg_check_modules(LCS_LIBDW libdw)
+        if(LCS_LIBDW_FOUND)
+            set(LCS_USE_LIBDW TRUE)
+            set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/lcs_crash.cpp
+                PROPERTIES COMPILE_DEFINITIONS LCS_HAVE_LIBDW=1)
+            target_include_directories(lcs_host PRIVATE ${LCS_LIBDW_INCLUDE_DIRS})
+            target_link_libraries(lcs_host PUBLIC ${LCS_LIBDW_LIBRARIES})
+        endif()
+    endif()
+    # Exports __cxa_throw so LCS_TRACE_THROWS can log throws that start in shared libraries.
+    target_link_options(LCSNative PRIVATE LINKER:--export-dynamic)
     # ge_spv.hpp is produced here so an edit to a shader is what the binary runs.
     find_program(LCS_GLSLANG NAMES glslangValidator glslang REQUIRED)
     set(LCS_GE_SPV_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/vulkan/ge_spv.hpp)
@@ -71,6 +90,7 @@ else()
         COMMAND ${CMAKE_COMMAND}
             -DGLSLANG=${LCS_GLSLANG}
             -DVERT=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.vert
+            -DPACKED_VERT=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge_packed.vert
             -DFRAG=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.frag
             -DPRESENT_VERT=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/present.vert
             -DPRESENT_FRAG=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/present.frag
@@ -78,6 +98,7 @@ else()
             -P ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/embed_spirv.cmake
         DEPENDS
             ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.vert
+            ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge_packed.vert
             ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.frag
             ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/present.vert
             ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/present.frag
@@ -160,6 +181,14 @@ if(PSPRECOMP_BUILD_TESTS)
     add_executable(lcs_world_detail_test ${CMAKE_SOURCE_DIR}/tests/lcs_world_detail_test.cpp)
     target_link_libraries(lcs_world_detail_test PRIVATE lcs_host)
     add_test(NAME lcs_world_detail_test COMMAND lcs_world_detail_test)
+    add_executable(lcs_ge_walk_test ${CMAKE_SOURCE_DIR}/tests/lcs_ge_walk_test.cpp)
+    target_link_libraries(lcs_ge_walk_test PRIVATE lcs_host)
+    add_test(NAME lcs_ge_walk_test COMMAND lcs_ge_walk_test)
+    if(NOT WIN32)
+        add_executable(lcs_vulkan_flight_test ${CMAKE_SOURCE_DIR}/tests/lcs_vulkan_flight_test.cpp)
+        target_link_libraries(lcs_vulkan_flight_test PRIVATE lcs_host)
+        add_test(NAME lcs_vulkan_flight_test COMMAND lcs_vulkan_flight_test)
+    endif()
     add_executable(lcs_stress_controller_test
         ${CMAKE_SOURCE_DIR}/tests/lcs_stress_controller_test.cpp
         host/lcs_stress_controller.cpp)
@@ -171,5 +200,23 @@ if(PSPRECOMP_BUILD_TESTS)
     add_executable(lcs_stress_safety_test ${CMAKE_SOURCE_DIR}/tests/lcs_stress_safety_test.cpp)
     target_link_libraries(lcs_stress_safety_test PRIVATE lcs_host)
     add_test(NAME lcs_stress_safety_test COMMAND lcs_stress_safety_test)
+    if(NOT WIN32)
+        add_executable(lcs_crash_test
+            ${CMAKE_SOURCE_DIR}/tests/lcs_crash_test.cpp
+            host/lcs_crash.cpp)
+        target_include_directories(lcs_crash_test PRIVATE host ${CMAKE_SOURCE_DIR}/include)
+        target_compile_options(lcs_crash_test PRIVATE -g -O0 -fno-omit-frame-pointer)
+        target_link_libraries(lcs_crash_test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+        if(LCS_LIBEXECINFO)
+            target_link_libraries(lcs_crash_test PRIVATE execinfo)
+        endif()
+        if(LCS_USE_LIBDW)
+            target_compile_definitions(lcs_crash_test PRIVATE LCS_HAVE_LIBDW=1)
+            target_include_directories(lcs_crash_test PRIVATE ${LCS_LIBDW_INCLUDE_DIRS})
+            target_link_libraries(lcs_crash_test PRIVATE ${LCS_LIBDW_LIBRARIES})
+        endif()
+        target_link_options(lcs_crash_test PRIVATE LINKER:--export-dynamic)
+        add_test(NAME lcs_crash_test COMMAND lcs_crash_test)
+    endif()
 endif()
 

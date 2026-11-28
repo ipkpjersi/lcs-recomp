@@ -1,15 +1,46 @@
 // Crash reporter (see lcs_crash.hpp). Every line it prints starts with "[lcs-crash]", so a player's log can be
-// searched for it. Stacks are unwound from the faulting context with the OS unwinder, then named through DbgHelp.
+// searched for it. Windows unwinds with the OS unwinder and names frames through DbgHelp. Linux and the BSDs unwind
+// with backtrace(), name frames from the executable's symbol table, and, on Linux, read DWARF through libdw when
+// it is linked.
 
 #include "lcs_crash.hpp"
 
 #if defined(_WIN32)
 #include "lcs_host_symbols.hpp"
+#else
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <cxxabi.h>
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <link.h>
+#include <sys/types.h>
+#include <unistd.h>
+#if defined(__linux__)
+#include <elf.h>
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+#include <sys/elf_common.h>
+#include <sys/elf64.h>
+#else
+#include <sys/exec_elf.h>
+#endif
+#ifndef ELF64_ST_TYPE
+#define ELF64_ST_TYPE(info) ((info) & 0xf)
+#endif
+#if defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__)
+#include <sys/sysctl.h>
+#endif
+#if defined(__linux__) && defined(LCS_HAVE_LIBDW)
+#include <elfutils/libdwfl.h>
+#endif
 #endif
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <csignal>
 #include <cstdarg>
 #include <cstdint>
@@ -19,6 +50,17 @@
 #include <exception>
 #include <mutex>
 #include <typeinfo>
+#include <vector>
+
+#if !defined(_WIN32)
+// The main executable is reported first. dlpi_addr is the ELF load bias on Linux and the BSDs.
+extern "C" __attribute__((visibility("hidden"))) int lcs_crash_load_bias(struct dl_phdr_info *info, std::size_t,
+                                                                       void *data) {
+    if (info == nullptr || data == nullptr) return 0;
+    *static_cast<std::uint64_t *>(data) = static_cast<std::uint64_t>(info->dlpi_addr);
+    return 1;
+}
+#endif
 
 namespace lcs {
 namespace {
@@ -32,6 +74,7 @@ constexpr int kFirstChanceFrames = 24;
 
 thread_local int t_fatal_depth = 0;
 thread_local bool t_in_first_chance = false;
+thread_local bool t_in_signal = false;
 std::atomic<bool> g_trace_throws{false};
 std::atomic<unsigned> g_first_chance_reports{0};
 
@@ -48,7 +91,12 @@ void say(const char *format, ...) noexcept {
     used += std::min<std::size_t>(static_cast<std::size_t>(written), sizeof line - used - 2);
     line[used++] = '\n';
     line[used] = '\0';
+#if defined(_WIN32)
     std::fputs(line, stderr);
+#else
+    // write() does not take the stdio lock. A crash inside fprintf must still be able to report.
+    if (write(STDERR_FILENO, line, used) < 0) {}
+#endif
 }
 
 // Serialises whole reports between threads. A report goes ahead anyway if the lock is stuck.
@@ -76,18 +124,28 @@ bool env_flag(const char *name) {
 }
 
 [[noreturn]] void end_process(unsigned code) noexcept {
+#if defined(_WIN32)
     std::fflush(stdout);
     std::fflush(stderr);
-#if defined(_WIN32)
     TerminateProcess(GetCurrentProcess(), code);
+#else
+    // fflush takes the stdio lock. Skip it from a signal handler; say() already used write().
+    if (!t_in_signal) {
+        std::fflush(stdout);
+        std::fflush(stderr);
+    }
 #endif
     std::_Exit(static_cast<int>(code));
 }
+
+// Prints the stack captured for the report in progress, if it has not been printed yet. Empty on Windows.
+void print_pending_stack() noexcept;
 
 // False when this thread is already inside a fatal report (the reporter itself crashed).
 bool enter_fatal(const char *what) noexcept {
     if (++t_fatal_depth > 1) {
         say("%s while a crash report was being written; stopping here", what);
+        print_pending_stack();
         return false;
     }
     return true;
@@ -99,6 +157,8 @@ bool enter_fatal(const char *what) noexcept {
 }
 
 #if defined(_WIN32)
+
+void print_pending_stack() noexcept {}
 
 constexpr DWORD kMsvcCppException = 0xE06D7363u;     // thrown by the MSVC C++ runtime
 constexpr DWORD kItaniumCppException = 0x20474343u;  // thrown by libunwind / libgcc on Windows ("GCC ")
@@ -408,13 +468,476 @@ void on_invalid_parameter(const wchar_t *expression, const wchar_t *function, co
 
 #endif  // _WIN32
 
+#if !defined(_WIN32)
+
+struct FuncSym {
+    std::uint64_t value = 0;
+    std::uint64_t size = 0;
+    std::uint32_t name = 0;
+};
+
+std::vector<FuncSym> g_funcs;
+std::vector<char> g_strtab;
+std::uint64_t g_load_bias = 0;
+std::uint64_t g_exe_low = 0;
+std::uint64_t g_exe_high = 0;
+constexpr unsigned kEnrichSeconds = 5;
+
+bool executable_path(char *out, std::size_t capacity) noexcept {
+    if (capacity == 0) return false;
+    out[0] = '\0';
+#if defined(__linux__)
+    const ssize_t linked = ::readlink("/proc/self/exe", out, capacity - 1);
+    if (linked > 0) {
+        out[linked] = '\0';
+        return true;
+    }
+#endif
+#if defined(__FreeBSD__) || defined(__DragonFly__)
+    int name[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
+    std::size_t length = capacity;
+    if (::sysctl(name, 4, out, &length, nullptr, 0) == 0 && length > 1) {
+        if (length >= capacity) out[capacity - 1] = '\0';
+        else if (out[length - 1] != '\0') out[length] = '\0';
+        return out[0] != '\0';
+    }
+#elif defined(__NetBSD__)
+    // NetBSD is kern.proc_args.-1.pathname, not the FreeBSD kern.proc.pathname.-1 order.
+    int name[4] = {CTL_KERN, KERN_PROC_ARGS, -1, KERN_PROC_PATHNAME};
+    std::size_t length = capacity;
+    if (::sysctl(name, 4, out, &length, nullptr, 0) == 0 && length > 1) {
+        if (length >= capacity) out[capacity - 1] = '\0';
+        else if (out[length - 1] != '\0') out[length] = '\0';
+        return out[0] != '\0';
+    }
+#endif
+    Dl_info loaded{};
+    if (::dladdr(reinterpret_cast<void *>(&executable_path), &loaded) != 0 && loaded.dli_fname != nullptr &&
+        loaded.dli_fname[0] != '\0') {
+        std::strncpy(out, loaded.dli_fname, capacity - 1);
+        out[capacity - 1] = '\0';
+        return true;
+    }
+    const ssize_t linked_bsd = ::readlink("/proc/curproc/file", out, capacity - 1);
+    if (linked_bsd > 0) {
+        out[linked_bsd] = '\0';
+        return true;
+    }
+    return false;
+}
+
+// Loaded once while the process is healthy. Crash-time lookup then needs no heap and no locks.
+void load_function_symbols() noexcept {
+    char path[4096];
+    if (!executable_path(path, sizeof path)) return;
+    ::dl_iterate_phdr(lcs_crash_load_bias, &g_load_bias);
+    int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    Elf64_Ehdr header{};
+    if (::pread(fd, &header, sizeof header, 0) != static_cast<ssize_t>(sizeof header) ||
+        std::memcmp(header.e_ident, ELFMAG, SELFMAG) != 0 || header.e_ident[EI_CLASS] != ELFCLASS64 ||
+        header.e_shnum == 0 || header.e_shnum > 10000 || header.e_shentsize != sizeof(Elf64_Shdr)) {
+        ::close(fd);
+        return;
+    }
+    try {
+        std::vector<Elf64_Shdr> sections(header.e_shnum);
+        const off_t section_bytes = static_cast<off_t>(sections.size() * sizeof(Elf64_Shdr));
+        if (::pread(fd, sections.data(), static_cast<std::size_t>(section_bytes),
+                    static_cast<off_t>(header.e_shoff)) != section_bytes) {
+            ::close(fd);
+            return;
+        }
+        const Elf64_Shdr *symbols = nullptr;
+        for (const Elf64_Shdr &section : sections) {
+            if (section.sh_type == SHT_SYMTAB && section.sh_link < sections.size() &&
+                section.sh_entsize == sizeof(Elf64_Sym)) {
+                symbols = &section;
+                break;
+            }
+        }
+        if (symbols == nullptr || symbols->sh_size > (256ull << 20)) {
+            ::close(fd);
+            return;
+        }
+        std::vector<Elf64_Sym> table(symbols->sh_size / sizeof(Elf64_Sym));
+        if (::pread(fd, table.data(), static_cast<std::size_t>(symbols->sh_size),
+                    static_cast<off_t>(symbols->sh_offset)) != static_cast<ssize_t>(symbols->sh_size)) {
+            ::close(fd);
+            return;
+        }
+        const Elf64_Shdr &strings = sections[symbols->sh_link];
+        if (strings.sh_size > (64ull << 20)) {
+            ::close(fd);
+            return;
+        }
+        g_strtab.resize(static_cast<std::size_t>(strings.sh_size) + 1);
+        if (::pread(fd, g_strtab.data(), static_cast<std::size_t>(strings.sh_size),
+                    static_cast<off_t>(strings.sh_offset)) != static_cast<ssize_t>(strings.sh_size)) {
+            g_strtab.clear();
+            ::close(fd);
+            return;
+        }
+        std::uint64_t low = ~std::uint64_t{0};
+        std::uint64_t high = 0;
+        for (int i = 0; i < header.e_phnum && i < 64; ++i) {
+            Elf64_Phdr program{};
+            const off_t at = static_cast<off_t>(header.e_phoff + static_cast<Elf64_Off>(i) * header.e_phentsize);
+            if (::pread(fd, &program, sizeof program, at) != static_cast<ssize_t>(sizeof program)) break;
+            if (program.p_type != PT_LOAD) continue;
+            const std::uint64_t start = program.p_vaddr + g_load_bias;
+            const std::uint64_t end = start + program.p_memsz;
+            if (start < low) low = start;
+            if (end > high) high = end;
+        }
+        g_exe_low = low;
+        g_exe_high = high;
+        ::close(fd);
+        fd = -1;
+        g_funcs.reserve(table.size());
+        for (const Elf64_Sym &symbol : table) {
+            if (ELF64_ST_TYPE(symbol.st_info) != STT_FUNC || symbol.st_shndx == SHN_UNDEF || symbol.st_value == 0)
+                continue;
+            if (symbol.st_name >= g_strtab.size()) continue;
+            g_funcs.push_back(FuncSym{symbol.st_value, symbol.st_size, symbol.st_name});
+        }
+        std::sort(g_funcs.begin(), g_funcs.end(), [](const FuncSym &a, const FuncSym &b) { return a.value < b.value; });
+    } catch (...) {
+        g_funcs.clear();
+        g_strtab.clear();
+        if (fd >= 0) ::close(fd);
+    }
+}
+
+const FuncSym *find_func(std::uint64_t vma) noexcept {
+    if (g_funcs.empty()) return nullptr;
+    const auto it = std::lower_bound(g_funcs.begin(), g_funcs.end(), vma,
+                                      [](const FuncSym &elem, std::uint64_t value) { return elem.value < value; });
+    auto found = g_funcs.end();
+    if (it != g_funcs.end() && it->value == vma) found = it;
+    else if (it != g_funcs.begin()) found = it - 1;
+    if (found == g_funcs.end()) return nullptr;
+    if (found->size != 0 && vma >= found->value + found->size) return nullptr;
+    if (found->name >= g_strtab.size()) return nullptr;
+    return &*found;
+}
+
+struct ShownFrame {
+    std::uintptr_t pc = 0;
+    const char *raw_name = nullptr;
+    char pretty[160]{};
+    char file[128]{};
+    unsigned offset = 0;
+    int line = 0;
+};
+
+ShownFrame *g_shown = nullptr;
+int g_shown_count = 0;
+bool g_frames_printed = false;
+
+void copy_base_name(const char *path, char *out, std::size_t capacity) noexcept {
+    if (capacity == 0) return;
+    out[0] = '\0';
+    if (path == nullptr || path[0] == '\0') return;
+    const char *slash = std::strrchr(path, '/');
+    const char *base = slash != nullptr ? slash + 1 : path;
+    std::strncpy(out, base, capacity - 1);
+    out[capacity - 1] = '\0';
+}
+
+void print_shown() noexcept {
+    if (g_frames_printed) return;
+    g_frames_printed = true;
+    if (g_shown == nullptr || g_shown_count <= 0) {
+        say("stack: (could not be walked)");
+        return;
+    }
+    say("stack:");
+    for (int i = 0; i < g_shown_count; ++i) {
+        const ShownFrame &frame = g_shown[i];
+        const char *name = frame.pretty[0] != '\0' ? frame.pretty : frame.raw_name;
+        const auto address = static_cast<unsigned long long>(frame.pc);
+        if (name != nullptr && frame.line > 0 && frame.file[0] != '\0')
+            say("  #%02d 0x%llx  %s+0x%x  [%s:%d]", i, address, name, frame.offset, frame.file, frame.line);
+        else if (name != nullptr)
+            say("  #%02d 0x%llx  %s+0x%x", i, address, name, frame.offset);
+        else
+            say("  #%02d 0x%llx", i, address);
+    }
+}
+
+void on_enrich_alarm(int) {
+    t_in_signal = true;
+    print_pending_stack();
+    say("name lookup stopped after %d seconds", kEnrichSeconds);
+    end_process(kExitCode);
+}
+
+void print_pending_stack() noexcept {
+    if (g_shown != nullptr && g_shown_count > 0 && !g_frames_printed) print_shown();
+}
+
+bool reporter_frame(const char *name) noexcept {
+    if (name == nullptr) return false;
+    return std::strstr(name, "print_posix_stack") != nullptr || std::strstr(name, "on_posix_signal") != nullptr ||
+           std::strstr(name, "log_cxx_throw") != nullptr || std::strstr(name, "note_cxx_throw") != nullptr ||
+           std::strstr(name, "__cxa_throw") != nullptr || std::strstr(name, "backtrace") != nullptr ||
+           std::strstr(name, "__restore_rt") != nullptr || std::strstr(name, "gsignal") != nullptr;
+}
+
+#if defined(__linux__) && defined(LCS_HAVE_LIBDW)
+Dwfl *g_dwfl = nullptr;
+
+void init_dwfl() noexcept {
+    try {
+        // dwfl_begin keeps this pointer. It must outlive the session.
+        static char *debuginfo_path = nullptr;
+        static Dwfl_Callbacks callbacks{};
+        callbacks.find_elf = dwfl_linux_proc_find_elf;
+        callbacks.find_debuginfo = dwfl_standard_find_debuginfo;
+        callbacks.debuginfo_path = &debuginfo_path;
+        g_dwfl = dwfl_begin(&callbacks);
+        if (g_dwfl == nullptr) return;
+        if (dwfl_linux_proc_report(g_dwfl, getpid()) != 0) {
+            dwfl_end(g_dwfl);
+            g_dwfl = nullptr;
+            return;
+        }
+        dwfl_report_end(g_dwfl, nullptr, nullptr);
+    } catch (...) {
+        g_dwfl = nullptr;
+    }
+}
+#endif
+
+void enrich_frames() noexcept {
+    for (int i = 0; i < g_shown_count; ++i) {
+        ShownFrame &frame = g_shown[i];
+        if (frame.raw_name == nullptr) {
+            Dl_info info{};
+            if (::dladdr(reinterpret_cast<void *>(frame.pc), &info) != 0 && info.dli_sname != nullptr) {
+                frame.raw_name = info.dli_sname;
+                if (info.dli_saddr != nullptr)
+                    frame.offset = static_cast<unsigned>(frame.pc - reinterpret_cast<std::uintptr_t>(info.dli_saddr));
+            }
+        }
+        if (frame.raw_name != nullptr && frame.raw_name[0] == '_' && frame.raw_name[1] == 'Z') {
+            int status = 0;
+            char *demangled = abi::__cxa_demangle(frame.raw_name, nullptr, nullptr, &status);
+            if (status == 0 && demangled != nullptr) {
+                std::strncpy(frame.pretty, demangled, sizeof frame.pretty - 1);
+                std::free(demangled);
+            }
+        }
+#if defined(__linux__) && defined(LCS_HAVE_LIBDW)
+        // libdw faults from a signal handler, and on addresses outside this executable.
+        const auto pc = static_cast<std::uint64_t>(frame.pc);
+        if (!t_in_signal && g_dwfl != nullptr && pc >= g_exe_low && pc < g_exe_high) {
+            if (Dwfl_Line *source = dwfl_getsrc(g_dwfl, frame.pc)) {
+                int line = 0;
+                const char *file = dwfl_lineinfo(source, nullptr, &line, nullptr, nullptr, nullptr);
+                if (file != nullptr && line > 0) {
+                    copy_base_name(file, frame.file, sizeof frame.file);
+                    frame.line = line;
+                }
+            }
+            if (frame.pretty[0] == '\0') {
+                if (Dwfl_Module *mod = dwfl_addrmodule(g_dwfl, frame.pc)) {
+                    if (const char *name = dwfl_module_addrname(mod, frame.pc))
+                        std::strncpy(frame.pretty, name, sizeof frame.pretty - 1);
+                }
+            }
+        }
+#endif
+    }
+}
+
+thread_local int t_stack_depth = 0;
+
+void print_posix_stack() noexcept {
+    if (t_stack_depth > 0) return;
+    ++t_stack_depth;
+    void *raw[kFatalFrames];
+    const int captured = ::backtrace(raw, kFatalFrames);
+    ShownFrame frames[kFatalFrames];
+    int count = 0;
+    for (int i = 0; i < captured && count < kFatalFrames; ++i) {
+        ShownFrame &frame = frames[count];
+        frame.pc = reinterpret_cast<std::uintptr_t>(raw[i]);
+        const auto pc = static_cast<std::uint64_t>(frame.pc);
+        if (pc >= g_exe_low && pc < g_exe_high) {
+            const std::uint64_t vma = pc - g_load_bias;
+            if (const FuncSym *func = find_func(vma)) {
+                frame.raw_name = g_strtab.data() + func->name;
+                frame.offset = static_cast<unsigned>(vma - func->value);
+            }
+        }
+        ++count;
+    }
+    g_shown = frames;
+    g_shown_count = count;
+    g_frames_printed = false;
+    int start = 0;
+    while (start < g_shown_count && reporter_frame(g_shown[start].raw_name)) ++start;
+    g_shown += start;
+    g_shown_count -= start;
+
+    // dladdr and libdw can lock or allocate. If that does not return, the alarm exits and the handler above prints
+    // the frames already stored. fork() is not used: another thread can be inside malloc.
+    struct sigaction previous {};
+    struct sigaction alarm_action {};
+    alarm_action.sa_handler = on_enrich_alarm;
+    ::sigemptyset(&alarm_action.sa_mask);
+    ::sigaction(SIGALRM, &alarm_action, &previous);
+    ::alarm(kEnrichSeconds);
+    enrich_frames();
+    ::alarm(0);
+    ::sigaction(SIGALRM, &previous, nullptr);
+    // A signal trampoline has no symbol. Drop that leading gap once dladdr has named the frame after it.
+    while (g_shown_count > 1 && g_shown[0].pretty[0] == '\0' && g_shown[0].raw_name == nullptr &&
+           (g_shown[1].pretty[0] != '\0' || g_shown[1].raw_name != nullptr)) {
+        ++g_shown;
+        --g_shown_count;
+    }
+    print_shown();
+    g_shown = nullptr;
+    --t_stack_depth;
+}
+
+const char *signal_reason(int sig, const siginfo_t *info) noexcept {
+    if (sig == SIGSEGV) {
+        if (info != nullptr && info->si_code == SEGV_ACCERR) return "segmentation fault (protection)";
+        if (info != nullptr && info->si_code == SEGV_MAPERR) return "segmentation fault (unmapped)";
+        return "segmentation fault";
+    }
+    if (sig == SIGBUS) return "bus error";
+    if (sig == SIGILL) return "illegal instruction";
+    if (sig == SIGFPE) {
+        if (info == nullptr) return "floating-point exception";
+        if (info->si_code == FPE_INTDIV) return "integer division by zero";
+        if (info->si_code == FPE_INTOVF) return "integer overflow";
+        if (info->si_code == FPE_FLTDIV) return "floating-point division by zero";
+        if (info->si_code == FPE_FLTOVF) return "floating-point overflow";
+        if (info->si_code == FPE_FLTUND) return "floating-point underflow";
+        if (info->si_code == FPE_FLTRES) return "inexact floating-point result";
+        if (info->si_code == FPE_FLTINV) return "invalid floating-point operation";
+        return "floating-point exception";
+    }
+    if (sig == SIGABRT) return "abort()";
+    return "signal";
+}
+
+void on_posix_signal(int sig, siginfo_t *info, void *) {
+    if (!enter_fatal("signal")) end_process(kExitCode);
+    t_in_signal = true;
+    say("======== crash: %s ========", signal_reason(sig, info));
+    // si_addr is the faulting address for these signals, and 0 is a real address (a null dereference).
+    if (info != nullptr && (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE))
+        say("faulting address 0x%llx", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(info->si_addr)));
+    print_posix_stack();
+    finish_fatal(kExitCode);
+}
+
+// Public non-virtual base offset of std::exception, or -1. Walking the Itanium type_info avoids dynamic_cast on
+// the thrown object: a non-polymorphic throw has no vptr, and reading one would be undefined.
+bool exception_base_offset(const abi::__class_type_info *type, std::ptrdiff_t offset, std::ptrdiff_t &found,
+                           int depth) noexcept {
+    if (type == nullptr || depth > 16) return false;
+    if (*static_cast<const std::type_info *>(type) == typeid(std::exception)) {
+        found = offset;
+        return true;
+    }
+    if (const auto *single = dynamic_cast<const abi::__si_class_type_info *>(type))
+        return exception_base_offset(single->__base_type, offset, found, depth + 1);
+    const auto *multiple = dynamic_cast<const abi::__vmi_class_type_info *>(type);
+    if (multiple == nullptr) return false;
+    const unsigned count = std::min(multiple->__base_count, 32u);
+    for (unsigned i = 0; i < count; ++i) {
+        const abi::__base_class_type_info &base = multiple->__base_info[i];
+        if (!base.__is_public_p() || base.__is_virtual_p()) continue;
+        if (exception_base_offset(base.__base_type, offset + base.__offset(), found, depth + 1)) return true;
+    }
+    return false;
+}
+
+const char *exception_message(void *thrown, const std::type_info *type) noexcept {
+    if (thrown == nullptr || type == nullptr) return nullptr;
+    const auto *cls = dynamic_cast<const abi::__class_type_info *>(type);
+    std::ptrdiff_t offset = 0;
+    if (cls == nullptr || !exception_base_offset(cls, 0, offset, 0)) return nullptr;
+    try {
+        const auto *error = reinterpret_cast<const std::exception *>(static_cast<const char *>(thrown) + offset);
+        return error->what();
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void log_cxx_throw(void *thrown, const std::type_info *type) noexcept {
+    if (!g_trace_throws.load(std::memory_order_relaxed) || t_in_first_chance || t_fatal_depth > 0) return;
+    const unsigned number = g_first_chance_reports.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (number > kFirstChanceThrowCap) return;
+    t_in_first_chance = true;
+    say("-------- throw %u of %u (raised, not yet handled) --------", number, kFirstChanceThrowCap);
+    if (type != nullptr) {
+        int status = 0;
+        char *demangled = abi::__cxa_demangle(type->name(), nullptr, nullptr, &status);
+        const char *name = status == 0 && demangled != nullptr ? demangled : type->name();
+        const char *message = exception_message(thrown, type);
+        if (message != nullptr && message[0] != '\0') say("throw %s: %s", name, message);
+        else say("throw %s", name);
+        std::free(demangled);
+    }
+    print_posix_stack();
+    if (number == kFirstChanceThrowCap) say("throw trace limit reached; later ones are not reported");
+    say("-------- end of throw report --------");
+    t_in_first_chance = false;
+}
+
+void install_posix_signals() noexcept {
+    stack_t alt{};
+    // libdw walks DWARF with a deep stack. The guard page of a thread that overflowed cannot cover that, so the
+    // report runs here instead.
+    static char stack_memory[2 * 1024 * 1024];
+    alt.ss_sp = stack_memory;
+    alt.ss_size = sizeof stack_memory;
+    alt.ss_flags = 0;
+    ::sigaltstack(&alt, nullptr);
+
+    struct sigaction action {};
+    action.sa_sigaction = on_posix_signal;
+    ::sigemptyset(&action.sa_mask);
+    // SA_NODEFER: a fault inside the report re-enters this handler, which then exits. The lines already written stay.
+    // SA_ONSTACK: a stack overflow still has this buffer to report from. It is per thread; this installs it for the
+    // thread that calls install_crash_handlers.
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
+    const int signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+    for (int sig : signals) ::sigaction(sig, &action, nullptr);
+
+    load_function_symbols();
+#if defined(__linux__) && defined(LCS_HAVE_LIBDW)
+    init_dwfl();
+#endif
+    // A fatal signal cannot be resumed the way a Windows vectored handler can. Throw tracing is the part that
+    // continues, and it follows the same two switches as Windows.
+    if (env_flag("LCS_CRASH_FIRST_CHANCE") && env_flag("LCS_TRACE_THROWS")) {
+        g_trace_throws.store(true, std::memory_order_relaxed);
+        say("throw tracing on: the first %u C++ throws are reported, then the throw continues", kFirstChanceThrowCap);
+    }
+}
+
+#endif  // !defined(_WIN32)
+
 void say_type_name(const std::type_info &type, const char *message) noexcept {
 #if defined(_WIN32)
     char name[256];
     symbols::readable_name(type.name(), name, sizeof name, true);
     say("uncaught %s: %s", name, message);
 #else
-    say("uncaught %s: %s", type.name(), message);
+    int status = 0;
+    char *demangled = abi::__cxa_demangle(type.name(), nullptr, nullptr, &status);
+    say("uncaught %s: %s", status == 0 && demangled != nullptr ? demangled : type.name(), message);
+    std::free(demangled);
 #endif
 }
 
@@ -436,20 +959,22 @@ void say_type_name(const std::type_info &type, const char *message) noexcept {
 #if defined(_WIN32)
     say_current_thread();
     print_current_stack(1);
+#else
+    print_posix_stack();
 #endif
     finish_fatal(kExitCode);
 }
 
+#if defined(_WIN32)
 void on_abort_signal(int) {
     if (!enter_fatal("abort()")) end_process(kExitCode);
     ReportLock lock;
     say("======== crash: abort() ========");
-#if defined(_WIN32)
     say_current_thread();
     print_current_stack(1);
-#endif
     finish_fatal(kExitCode);
 }
+#endif
 
 }  // namespace
 
@@ -460,9 +985,9 @@ void install_crash_handlers() {
 
     report_mutex();  // construct now rather than mid-crash
     std::set_terminate(on_terminate);
-    std::signal(SIGABRT, on_abort_signal);
 
 #if defined(_WIN32)
+    std::signal(SIGABRT, on_abort_signal);
 #if defined(_MSC_VER)
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
@@ -486,7 +1011,29 @@ void install_crash_handlers() {
             g_trace_throws.load(std::memory_order_relaxed) ? " and C++ throws" : "",
             g_trace_throws.load(std::memory_order_relaxed) ? kFirstChanceThrowCap : kFirstChanceFaultCap);
     }
+#else
+    install_posix_signals();
 #endif
 }
 
+#if !defined(_WIN32)
+void note_cxx_throw(void *thrown, const std::type_info *type) noexcept { log_cxx_throw(thrown, type); }
+#endif
+
 }  // namespace lcs
+
+#if !defined(_WIN32)
+extern "C" void __cxa_throw(void *thrown, void *type, void (*dest)(void *)) {
+    lcs::note_cxx_throw(thrown, static_cast<const std::type_info *>(type));
+    using Throw = void (*)(void *, void *, void (*)(void *));
+    static std::atomic<Throw> real{nullptr};
+    Throw next = real.load(std::memory_order_acquire);
+    if (next == nullptr) {
+        next = reinterpret_cast<Throw>(dlsym(RTLD_NEXT, "__cxa_throw"));
+        Throw expected = nullptr;
+        if (!real.compare_exchange_strong(expected, next, std::memory_order_release)) next = expected;
+    }
+    if (next != nullptr) next(thrown, type, dest);
+    std::terminate();
+}
+#endif

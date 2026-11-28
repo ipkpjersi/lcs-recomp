@@ -348,7 +348,7 @@ public:
             const auto promise = found->second.promise;
             const SectorFuture future = found->second.future;
             lock.unlock();
-            run(job, *promise);
+            run(job, promise);
             return future;
         }
         Entry &entry = insert(job.key);
@@ -356,7 +356,7 @@ public:
         const auto promise = entry.promise;
         const SectorFuture future = entry.future;
         lock.unlock();
-        run(job, *promise);
+        run(job, promise);
         return future;
     }
 
@@ -399,12 +399,23 @@ private:
 
     using Promise = std::promise<std::shared_ptr<const BuiltSector>>;
 
-    static void run(const SectorJob &job, Promise &promise) {
+    void run(const SectorJob &job, const std::shared_ptr<Promise> &promise) {
         try {
-            promise.set_value(build_sector(job));
+            promise->set_value(build_sector(job));
         } catch (...) {
-            promise.set_exception(std::current_exception());
+            promise->set_exception(std::current_exception());
+            // The caller still sees this failure. Leave it out of the cache so the next request tries again.
+            drop_failed(job.key, promise);
         }
+    }
+
+    // A retry may already have replaced this entry. Drop only the build that failed.
+    void drop_failed(std::uint64_t key, const std::shared_ptr<Promise> &promise) {
+        std::lock_guard lock(mutex_);
+        const auto found = entries_.find(key);
+        if (found == entries_.end() || found->second.promise != promise) return;
+        lru_.erase(found->second.position);
+        entries_.erase(found);
     }
 
     void touch(Entry &entry) { lru_.splice(lru_.begin(), lru_, entry.position); }
@@ -445,7 +456,7 @@ private:
             found->second.started = true;
             const auto promise = found->second.promise;
             lock.unlock();
-            run(job, *promise);
+            run(job, promise);
             lock.lock();
         }
     }
