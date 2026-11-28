@@ -214,6 +214,10 @@ sets that time, in seconds, or `Never`. The right stick and
 `CenterCamera` give the camera back to the game at once. On foot the
 camera still turns toward where you walk, as on the PSP.
 
+The game's own Invert Look (pause menu, Controls) and `InvertCameraY`
+in `[Controls]` each invert looking up and down, for the mouse and the
+controller alike. Both on cancel out.
+
 | Binding | Default | Action |
 | --- | --- | --- |
 | `MoveForward` | W | On foot, move forward. In a vehicle, accelerate. |
