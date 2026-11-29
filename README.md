@@ -36,7 +36,7 @@ selection; negative values keep textures sharper at a distance.
 
 The game opens on a main menu: Continue, Load Game, Load State (see Save states), New Game, Options and Quit Game. Continue loads your newest save. Everything it shows and plays comes from your own game files at runtime, and nothing from the game is included here. To go straight to the game instead, turn off F10, Display, Show the main menu, or set `SkipMainMenu=true` in the `[Display]` section of `LCSNative.ini`.
 
-On Linux the menu has no Options and no music yet: the settings window is Windows only, and F10 there has the simple overlay.
+On Linux the menu has no music yet.
 
 **Music** is the game's opening theme. F10, Display, Music also has the finale, the ending, or off. It follows the master volume.
 
@@ -68,7 +68,7 @@ The game can also save a state on its own every few minutes of play, into Auto 1
 
 Esc opens one row of pages: Map, Brief, Stats, Game, Audio, Settings and Quit. A/D or Q/E move along the row, Enter goes into a page, and Esc comes back out, then closes the menu. Map, Brief, Stats, Game and Audio are the game's own pages, so the map, loading and stats work as they always have. Settings is the same screen as Options on the main menu, and its Game page also opens the game's own display, controls and language pages. To get the game's original pause menu back, turn on Settings, Game, Use the classic pause menu.
 
-F10 opens the settings and the trainer on Windows. Settings are saved to `LCSNative.ini`. The trainer's switches are never saved: every start goes back to the original game. What the game itself keeps in a save is another matter: its own cheats (weapons, money, health, armor, wanted level, weather, button cheats, spawning a car) count as cheating in its stats, as when typed in, and a save made with god mode on keeps its very high health and armor, so turn god mode off before saving. God mode, teleports, the clock, game speed and coordinates aren't cheats to the game.
+F10 opens the settings and the trainer. On Linux it leaves out what isn't there yet: the menu music, MSAA, the pause menu's options and the radio and weapon wheels' slow motion. Settings are saved to `LCSNative.ini`. The trainer's switches are never saved: every start goes back to the original game. What the game itself keeps in a save is another matter: its own cheats (weapons, money, health, armor, wanted level, weather, button cheats, spawning a car) count as cheating in its stats, as when typed in, and a save made with god mode on keeps its very high health and armor, so turn god mode off before saving. God mode, teleports, the clock, game speed and coordinates aren't cheats to the game.
 
 | Page | What's there |
 | --- | --- |

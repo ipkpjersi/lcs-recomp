@@ -19,6 +19,10 @@ void display_window_present_rgba(std::span<const std::byte> rgba, std::uint32_t 
 void display_window_shutdown();
 void display_window_request_fullscreen(bool enabled) noexcept;
 
+enum class HostKey : std::uint8_t;
+// Whether a key or mouse button is held now, whatever has the input (the options' key capture). Any thread.
+[[nodiscard]] bool display_window_key_held(HostKey key) noexcept;
+
 struct HostInputState {
     std::uint32_t buttons{};
     std::uint8_t analog_x{128u};

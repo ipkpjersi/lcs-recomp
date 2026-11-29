@@ -1,17 +1,26 @@
-// The main menu and the save list on Vulkan: Dear ImGui drawn into the pass that puts the game's frame on the window,
-// with the window's input from SDL. Windows has lcs_imgui_menu.cpp instead (DX12 and Win32).
+// The menus on Vulkan: the main menu, the save list, the options window (F10) and the trainer's line of text, drawn
+// with Dear ImGui into the pass that puts the game's frame on the window, with the window's input from SDL. Windows
+// has lcs_imgui_menu.cpp instead (DX12 and Win32).
 #include "lcs_imgui_menu.hpp"
 
 #if !defined(_WIN32)
 
+#include "lcs_display_menu.hpp"
 #include "lcs_frontend_menu.hpp"
+#include "lcs_frontend_options.hpp"
+#include "lcs_settings.hpp"
+#include "lcs_settings_list.hpp"
+#include "lcs_settings_menu.hpp"
+#include "lcs_trainer.hpp"
 
 #include "imgui.h"
 #include "backends/imgui_impl_vulkan.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -29,9 +38,12 @@ int g_window_height = 0;
 // The mouse buttons whose press went to the menus, so that their release does too.
 std::uint32_t g_buttons_down = 0u;
 
+// Read by the window thread too (imgui_menu_failed).
+std::atomic<bool> g_failed{false};
+
 // The rest belongs to the render thread, which holds the renderer's lock.
 bool g_initialized = false;
-bool g_failed = false;
+bool g_was_open = false;  // the options window was open last frame
 ImguiVulkanTarget g_target{};
 VkRenderPass g_render_pass = VK_NULL_HANDLE;
 VkDescriptorPool g_pool = VK_NULL_HANDLE;
@@ -94,6 +106,51 @@ ImGuiKey imgui_key(SDL_Keycode key) {
     }
 }
 
+// A controller's button as Dear ImGui's, as its own SDL backend maps them: the options window steps through its tabs
+// with LB / RB and closes with B, as on Windows.
+ImGuiKey imgui_pad_button(Uint8 button) {
+    switch (button) {
+    case SDL_CONTROLLER_BUTTON_A: return ImGuiKey_GamepadFaceDown;
+    case SDL_CONTROLLER_BUTTON_B: return ImGuiKey_GamepadFaceRight;
+    case SDL_CONTROLLER_BUTTON_X: return ImGuiKey_GamepadFaceLeft;
+    case SDL_CONTROLLER_BUTTON_Y: return ImGuiKey_GamepadFaceUp;
+    case SDL_CONTROLLER_BUTTON_BACK: return ImGuiKey_GamepadBack;
+    case SDL_CONTROLLER_BUTTON_START: return ImGuiKey_GamepadStart;
+    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return ImGuiKey_GamepadL1;
+    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return ImGuiKey_GamepadR1;
+    case SDL_CONTROLLER_BUTTON_LEFTSTICK: return ImGuiKey_GamepadL3;
+    case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return ImGuiKey_GamepadR3;
+    case SDL_CONTROLLER_BUTTON_DPAD_UP: return ImGuiKey_GamepadDpadUp;
+    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return ImGuiKey_GamepadDpadDown;
+    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return ImGuiKey_GamepadDpadLeft;
+    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return ImGuiKey_GamepadDpadRight;
+    default: return ImGuiKey_None;
+    }
+}
+
+// A stick's or a trigger's position as Dear ImGui's analog keys, past a dead zone of a quarter (its SDL backend's).
+void replay_pad_axis(const SDL_ControllerAxisEvent &axis) {
+    ImGuiIO &io = ImGui::GetIO();
+    constexpr float kDeadZone = 0.25f;
+    const float value = std::clamp(static_cast<float>(axis.value) / 32767.0f, -1.0f, 1.0f);
+    const auto amount = [](float v) { return std::clamp((v - kDeadZone) / (1.0f - kDeadZone), 0.0f, 1.0f); };
+    const auto both_ways = [&](ImGuiKey negative, ImGuiKey positive) {
+        const float back = amount(-value);
+        const float ahead = amount(value);
+        io.AddKeyAnalogEvent(negative, back > 0.1f, back);
+        io.AddKeyAnalogEvent(positive, ahead > 0.1f, ahead);
+    };
+    switch (axis.axis) {
+    case SDL_CONTROLLER_AXIS_LEFTX: both_ways(ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight); break;
+    case SDL_CONTROLLER_AXIS_LEFTY: both_ways(ImGuiKey_GamepadLStickUp, ImGuiKey_GamepadLStickDown); break;
+    case SDL_CONTROLLER_AXIS_RIGHTX: both_ways(ImGuiKey_GamepadRStickLeft, ImGuiKey_GamepadRStickRight); break;
+    case SDL_CONTROLLER_AXIS_RIGHTY: both_ways(ImGuiKey_GamepadRStickUp, ImGuiKey_GamepadRStickDown); break;
+    case SDL_CONTROLLER_AXIS_TRIGGERLEFT: io.AddKeyAnalogEvent(ImGuiKey_GamepadL2, amount(value) > 0.1f, amount(value)); break;
+    case SDL_CONTROLLER_AXIS_TRIGGERRIGHT: io.AddKeyAnalogEvent(ImGuiKey_GamepadR2, amount(value) > 0.1f, amount(value)); break;
+    default: break;
+    }
+}
+
 // What SDL_PollEvent saw, as Dear ImGui's input. The mouse is in the window's units; the menus draw in the image's
 // pixels, which differ on a scaled desktop.
 void replay(const SDL_Event &event, float scale_x, float scale_y) {
@@ -143,6 +200,15 @@ void replay(const SDL_Event &event, float scale_x, float scale_y) {
     case SDL_TEXTINPUT:
         io.AddInputCharactersUTF8(event.text.text);
         break;
+    case SDL_CONTROLLERBUTTONDOWN:
+    case SDL_CONTROLLERBUTTONUP: {
+        const ImGuiKey key = imgui_pad_button(event.cbutton.button);
+        if (key != ImGuiKey_None) io.AddKeyEvent(key, event.type == SDL_CONTROLLERBUTTONDOWN);
+        break;
+    }
+    case SDL_CONTROLLERAXISMOTION:
+        replay_pad_axis(event.caxis);
+        break;
     case SDL_WINDOWEVENT:
         if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) io.AddFocusEvent(true);
         if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) io.AddFocusEvent(false);
@@ -187,6 +253,8 @@ bool initialize(const ImguiVulkanTarget &target) {
     // The window belongs to the game thread: the cursor is left to display_window_sdl.cpp.
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     io.BackendPlatformName = "lcs_sdl_events";
+    // A controller's buttons and sticks come in as SDL events (replay), for the options window's navigation.
+    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     ImGui::StyleColorsDark();
     // The menu's font stays the default: this one is added after it.
     g_regular_font = io.Fonts->AddFontDefault();
@@ -217,7 +285,33 @@ bool initialize(const ImguiVulkanTarget &target) {
     info.CheckVkResultFn = check_result;
     if (!ImGui_ImplVulkan_Init(&info)) return false;
     g_render_pass = target.render_pass;
+    settings_list_register();
     return true;
+}
+
+// LCS_TEST_MENU=1 opens the options window by itself (settings_test_menu_step).
+bool test_menu_enabled() {
+    static const bool enabled = [] {
+        const char *text = std::getenv("LCS_TEST_MENU");
+        return text != nullptr && *text == '1';
+    }();
+    return enabled;
+}
+
+// A menu that takes the window's input: the main menu, the save list, or the options window.
+bool menu_takes_input() noexcept { return frontend_menu_active() || host_settings_open(); }
+
+// The trainer's line of text (its coordinates), at the top of the screen, as on Windows.
+void draw_trainer_overlay() {
+    const std::string overlay = trainer_overlay_text();
+    if (overlay.empty()) return;
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, 12.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.45f);
+    ImGui::Begin("##trainer-overlay", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+                     ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
+    ImGui::TextUnformatted(overlay.c_str());
+    ImGui::End();
 }
 
 }  // namespace
@@ -225,7 +319,7 @@ bool initialize(const ImguiVulkanTarget &target) {
 void imgui_menu_note_event(const SDL_Event &event) noexcept {
     // A click that closes the menu (a save slot, a main menu item) is released after it is gone. The release still goes
     // to Dear ImGui, which otherwise keeps the button down, and the next menu misses its first click.
-    if (!imgui_menu_wanted()) {
+    if (!menu_takes_input()) {
         if (event.type != SDL_MOUSEBUTTONUP || event.button.button >= 32u) return;
         std::lock_guard lock(g_queue_mutex);
         const std::uint32_t bit = 1u << event.button.button;
@@ -246,6 +340,9 @@ void imgui_menu_note_event(const SDL_Event &event) noexcept {
     case SDL_KEYUP:
     case SDL_TEXTINPUT:
     case SDL_WINDOWEVENT:
+    case SDL_CONTROLLERBUTTONDOWN:
+    case SDL_CONTROLLERBUTTONUP:
+    case SDL_CONTROLLERAXISMOTION:
         break;
     default:
         return;
@@ -270,7 +367,11 @@ void imgui_menu_note_window_size(int width, int height) noexcept {
 
 ImFont *imgui_menu_regular_font() noexcept { return g_regular_font; }
 
-bool imgui_menu_wanted() noexcept { return frontend_menu_active(); }
+bool imgui_menu_wanted() noexcept {
+    return menu_takes_input() || g_was_open || test_menu_enabled() || !trainer_overlay_text().empty();
+}
+
+bool imgui_menu_failed() noexcept { return g_failed.load(std::memory_order_relaxed); }
 
 ImTextureID imgui_menu_upload_rgba(std::uint32_t width, std::uint32_t height, const std::vector<std::byte> &rgba) noexcept {
     const std::size_t bytes = static_cast<std::size_t>(width) * height * 4u;
@@ -452,7 +553,25 @@ void imgui_menu_record(const ImguiVulkanTarget &target, VkCommandBuffer command)
 
         ImGui_ImplVulkan_NewFrame();
         ImGui::NewFrame();
+        // The options window (F10), as on Windows: over the main menu, and closed by its own Esc, B or close box.
+        settings_test_menu_step();
+        const bool open_now = host_settings_open();
+        opts::keys_captured = settings_key_capturing();
+        if (open_now || frontend_options_is_open()) {
+            settings_key_capture_poll();
+        } else {
+            settings_key_capture_cancel();
+        }
+        if (open_now && !g_was_open) opts::open_menu({});
+        if (!open_now && g_was_open) opts::close_menu();
         frontend_menu_draw();
+        g_was_open = open_now;
+        if (open_now && !opts::draw_menu()) {
+            host_settings_handle(HostSettingsKey::Close);
+            opts::close_menu();
+            g_was_open = false;
+        }
+        draw_trainer_overlay();
         ImGui::Render();
         ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), command);
     } catch (const std::exception &error) {

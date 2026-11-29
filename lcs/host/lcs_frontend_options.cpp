@@ -1,7 +1,5 @@
 #include "lcs_frontend_options.hpp"
 
-#if defined(_WIN32)
-
 #include "lcs_display_menu.hpp"
 #include "lcs_frontend_ui.hpp"
 #include "lcs_imgui_menu.hpp"
@@ -315,19 +313,3 @@ static void draw_screen(bool preview) {
 }
 
 }  // namespace lcs
-
-#else
-
-namespace lcs {
-
-void frontend_options_open() {}
-bool frontend_options_is_open() noexcept { return false; }
-void frontend_options_close() noexcept {}
-void frontend_options_note_input(std::uint32_t) noexcept {}
-bool frontend_options_blocks_game() noexcept { return false; }
-void frontend_options_draw_preview() {}
-void frontend_options_draw() {}
-
-}  // namespace lcs
-
-#endif
