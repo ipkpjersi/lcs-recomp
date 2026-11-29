@@ -8,6 +8,7 @@
 #include "lcs_mouse.hpp"
 #include "lcs_display_menu.hpp"
 #include "lcs_frontend_menu.hpp"
+#include "lcs_frontend_options.hpp"
 #include "lcs_imgui_menu.hpp"
 #include "lcs_key_bindings.hpp"
 #include "lcs_state.hpp"
@@ -143,6 +144,11 @@ void apply_fullscreen_request() noexcept {
         SDL_SetWindowFullscreen(g_window, request != 0 ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
 }
 
+// F10's simple overlay (lcs_display_menu.cpp) instead of the options window: in a window without Vulkan, which draws
+// with the software renderer, or when Dear ImGui's setup failed. Otherwise the options window takes the keys, through
+// imgui_menu_note_event.
+bool simple_settings_overlay() noexcept { return g_renderer != nullptr || imgui_menu_failed(); }
+
 void pump_events() noexcept {
     apply_fullscreen_request();
     SDL_Event event;
@@ -155,14 +161,17 @@ void pump_events() noexcept {
             host_settings_handle(HostSettingsKey::Toggle);
             if (was_open) discard_pending_pointer();
         } else if (event.type == SDL_KEYDOWN && host_settings_open()) {
-            const SDL_Scancode code = event.key.keysym.scancode;
-            if (code == SDL_SCANCODE_UP) host_settings_handle(HostSettingsKey::Up);
-            else if (code == SDL_SCANCODE_DOWN) host_settings_handle(HostSettingsKey::Down);
-            else if (code == SDL_SCANCODE_LEFT) host_settings_handle(HostSettingsKey::Left);
-            else if (code == SDL_SCANCODE_RIGHT) host_settings_handle(HostSettingsKey::Right);
-            else if (code == SDL_SCANCODE_ESCAPE) {
-                host_settings_handle(HostSettingsKey::Close);
-                discard_pending_pointer();
+            // While F10's menu is open the game's own keys (F5-F7, F11) wait too.
+            if (simple_settings_overlay()) {
+                const SDL_Scancode code = event.key.keysym.scancode;
+                if (code == SDL_SCANCODE_UP) host_settings_handle(HostSettingsKey::Up);
+                else if (code == SDL_SCANCODE_DOWN) host_settings_handle(HostSettingsKey::Down);
+                else if (code == SDL_SCANCODE_LEFT) host_settings_handle(HostSettingsKey::Left);
+                else if (code == SDL_SCANCODE_RIGHT) host_settings_handle(HostSettingsKey::Right);
+                else if (code == SDL_SCANCODE_ESCAPE) {
+                    host_settings_handle(HostSettingsKey::Close);
+                    discard_pending_pointer();
+                }
             }
         } else if (event.type == SDL_KEYDOWN && event.key.repeat == 0 &&
                    (event.key.keysym.scancode == SDL_SCANCODE_F5 || event.key.keysym.scancode == SDL_SCANCODE_F6 ||
@@ -496,6 +505,21 @@ void display_window_request_fullscreen(bool enabled) noexcept {
     g_fullscreen_request.store(enabled ? 1 : 0, std::memory_order_relaxed);
 }
 
+// SDL's own copy of the keyboard and the mouse buttons, which the window thread's event pump keeps up to date.
+bool display_window_key_held(HostKey key) noexcept {
+    const int code = sdl_scancode(key);
+    if (code >= 0) return key_down(static_cast<SDL_Scancode>(code));
+    const std::uint32_t mouse = SDL_GetMouseState(nullptr, nullptr);
+    switch (key) {
+    case HostKey::MouseLeft: return (mouse & SDL_BUTTON_LMASK) != 0;
+    case HostKey::MouseRight: return (mouse & SDL_BUTTON_RMASK) != 0;
+    case HostKey::MouseMiddle: return (mouse & SDL_BUTTON_MMASK) != 0;
+    case HostKey::Mouse4: return (mouse & SDL_BUTTON_X1MASK) != 0;
+    case HostKey::Mouse5: return (mouse & SDL_BUTTON_X2MASK) != 0;
+    default: return false;
+    }
+}
+
 void display_window_pump() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);
     present_pending_frame();
@@ -572,11 +596,16 @@ HostInputState display_window_input() {
         cached = {};
         lcs_camera_set_axes(0, 0);
         lcs_set_host_drive_inputs(false, false);
+        // F10's options window is used with the pointer: let it go from the camera, and show it.
+        if (SDL_GetRelativeMouseMode() == SDL_TRUE) SDL_SetRelativeMouseMode(SDL_FALSE);
+        if (SDL_ShowCursor(SDL_QUERY) != SDL_ENABLE) SDL_ShowCursor(SDL_ENABLE);
         return cached;
     }
 
     HostInputState input{};
     const auto publish = [&]() -> HostInputState {
+        // The main menu's Options page moves with the pad's buttons, as on Windows.
+        frontend_options_note_input(input.buttons);
         // Center camera on foot: the game's camera turns it, not the mouse (in a vehicle LT is also the brake).
         if ((input.buttons & kPspLTrigger) != 0u && !lcs_player_in_vehicle()) lcs_mouse_camera_release();
         lcs_camera_set_axes(input.camera_x, input.camera_y);

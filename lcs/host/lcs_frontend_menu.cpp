@@ -444,10 +444,7 @@ void start() {
     }
     if (lcs_state_latest_slot() >= 0) g_items.push_back({"Load State", Item::LoadState});
     g_items.push_back({"New Game", Item::NewGame});
-#if defined(_WIN32)
-    // The settings window is Windows only for now: elsewhere F10 has the simple overlay.
     g_items.push_back({"Options", Item::Options});
-#endif
     g_items.push_back({"Quit Game", Item::Quit});
     // Options shows the settings: the trainer's pages only make sense once a game is running.
     opts::tab_hidden = [](const std::string &page) {

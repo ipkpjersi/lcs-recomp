@@ -461,6 +461,11 @@ void display_window_request_fullscreen(bool enabled) noexcept {
     g_fullscreen_request.store(enabled ? 1 : 0, std::memory_order_relaxed);
 }
 
+bool display_window_key_held(HostKey key) noexcept {
+    const int virtual_key = win32_virtual_key(key);
+    return virtual_key != 0 && key_down(virtual_key);
+}
+
 void display_window_pump() {
     apply_fullscreen_request();
     if (g_window == nullptr) return;

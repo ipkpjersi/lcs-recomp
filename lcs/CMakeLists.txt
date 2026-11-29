@@ -12,12 +12,9 @@ if(WIN32)
         ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
         ${IMGUI_DIR}/backends/imgui_impl_dx12.cpp ${IMGUI_DIR}/backends/imgui_impl_win32.cpp)
 else()
-    # The settings menu is DX12 only: other builds keep the simple overlay in lcs_display_menu.cpp. The main menu and
-    # the save list are drawn with Dear ImGui on Vulkan as well (lcs_imgui_menu_vulkan.cpp).
+    # The menus, the settings menu (F10's options window) among them, are drawn with Dear ImGui on Vulkan here
+    # (lcs_imgui_menu_vulkan.cpp). A window without Vulkan keeps F10's simple overlay in lcs_display_menu.cpp.
     set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui)
-    list(REMOVE_ITEM HOST_SOURCES
-        ${CMAKE_CURRENT_SOURCE_DIR}/host/lcs_settings.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/host/lcs_settings_menu.cpp)
     list(APPEND HOST_SOURCES
         ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
         ${IMGUI_DIR}/backends/imgui_impl_vulkan.cpp)

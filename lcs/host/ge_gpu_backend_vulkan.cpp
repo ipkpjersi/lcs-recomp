@@ -2138,9 +2138,10 @@ void cmd_present_pass(VulkanState &s, std::uint32_t image_index, VkDescriptorSet
     vkCmdBeginRenderPass(s.command, &begin, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline);
     if (source != VK_NULL_HANDLE) draw_present_layer(s, source, fitted.x, fitted.y, fitted.width, fitted.height, true);
-    // The main menu and the save list (lcs_imgui_menu_vulkan.cpp), over the game's picture but under the frame counter
-    // and F10's overlay, which stay on top, as the settings window does on Windows. The menu's painting covers the
-    // whole window, so drawn last it hid F10's overlay. Dear ImGui binds its own pipeline: ours goes back on after it.
+    // The menus (lcs_imgui_menu_vulkan.cpp: the main menu, the save list, F10's options window), over the game's picture
+    // but under the frame counter, which stays on top, and F10's simple overlay when Dear ImGui can't draw. The main
+    // menu's painting covers the whole window, so drawn last it hid that overlay. Dear ImGui binds its own pipeline:
+    // ours goes back on after it.
     if (imgui_menu_wanted()) {
         imgui_menu_record(imgui_target(s), s.command);
         vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline);
@@ -2210,7 +2211,9 @@ bool prepare_overlay_uploads(VulkanState &s, const Dx12FramePresentDecision &dec
         rasterize_fps_overlay(mapped + fps_offset, kFpsOverlayWidth, kFpsOverlayHeight);
         draw_fps = true;
     }
-    if (decision.composite_settings &&
+    // F10's options window is Dear ImGui's (lcs_imgui_menu_vulkan.cpp); the simple overlay only stands in when that
+    // can't be drawn.
+    if (decision.composite_settings && imgui_menu_failed() &&
         ensure_overlay_image(s, s.settings_overlay, kSettingsOverlayWidth, kSettingsOverlayHeight, error)) {
         rasterize_settings_overlay(decision.settings, mapped + settings_offset, kSettingsOverlayWidth,
                                    kSettingsOverlayHeight);

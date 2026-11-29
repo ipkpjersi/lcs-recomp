@@ -1,6 +1,7 @@
-// The menus' connection to the window and to the frame. Windows: the settings menu and everything else drawn with
-// Dear ImGui, on DX12. Elsewhere: the main menu and the save list, on Vulkan, with the window's input from SDL (the
-// settings menu keeps the simple overlay there).
+// The menus' connection to the window and to the frame. Windows: the settings menu (F10's options window) and
+// everything else drawn with Dear ImGui, on DX12. Elsewhere: the main menu, the save list, the settings menu and the
+// trainer's line of text, on Vulkan, with the window's input from SDL (the simple overlay of lcs_display_menu.cpp is
+// left for a window without Vulkan).
 #pragma once
 
 #if defined(_WIN32)
@@ -72,8 +73,10 @@ ImTextureID imgui_menu_upload_rgba(std::uint32_t width, std::uint32_t height, co
 // A plain font for long text. Dear ImGui's own if the system's can't be read.
 [[nodiscard]] ImFont *imgui_menu_regular_font() noexcept;
 
-// True when a menu is on screen, so the frame has something of Dear ImGui's to draw.
+// Render thread: true when a menu is on screen, so the frame has something of Dear ImGui's to draw.
 [[nodiscard]] bool imgui_menu_wanted() noexcept;
+// Any thread: Dear ImGui's Vulkan setup failed, so F10 has the simple overlay instead.
+[[nodiscard]] bool imgui_menu_failed() noexcept;
 // Render thread, inside `target.render_pass` on `command`, with the renderer's lock held, once per presented frame.
 void imgui_menu_record(const ImguiVulkanTarget &target, VkCommandBuffer command) noexcept;
 
