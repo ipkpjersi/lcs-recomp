@@ -12,6 +12,13 @@ void lcs_camera_set_axes(int x, int y) noexcept;
 // after the mouse's return time.
 void lcs_mouse_camera_release() noexcept;
 [[nodiscard]] bool lcs_camera_in_use() noexcept;
+// Walls, part 2 of 2 (lcs_controls.cpp): the next two.
+// Game thread. The on-foot follow camera (0x088F1B10, US 1.05) after its near plane's fit, at the end of its update
+// (generated_unit_0059): its heading beta (CCam +204) and its Front's x and y (+416, +420).
+void lcs_follow_camera_updated(float beta, float front_x, float front_y) noexcept;
+// Game thread. CCamera::Process's camera heading for the player's controls (TheCamera +336, atan2 of the frame camera's
+// forward x and y; generated_unit_0058), for the CCamera at camera. Returns the heading to store.
+[[nodiscard]] float lcs_camera_walk_heading(std::uint32_t camera, float heading) noexcept;
 [[nodiscard]] bool lcs_player_aiming() noexcept;
 [[nodiscard]] bool lcs_auto_aim() noexcept;
 [[nodiscard]] bool lcs_free_aim_weapon(std::uint32_t weapon_type) noexcept;

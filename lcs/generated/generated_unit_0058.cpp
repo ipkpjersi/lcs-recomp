@@ -1,5 +1,6 @@
 #include "psprecomp/runtime.hpp"
 #include "generated_units.hpp"
+#include "lcs_controls.hpp"
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -6877,6 +6878,7 @@ L_088EEC88:
     ctx.fpr[12] = std::bit_cast<float>(std::bit_cast<std::uint32_t>(ctx.fpr[0]));
     goto L_088EEC8C;
 L_088EEC8C:
+    ctx.fpr[12] = lcs::lcs_camera_walk_heading(ctx.gpr[16], ctx.fpr[12]);
     aot_mem.aot_store32(ctx.gpr[16] + static_cast<std::uint32_t>(336), std::bit_cast<std::uint32_t>(ctx.fpr[12]));
     goto L_088EEC90;
 L_088EEC90:

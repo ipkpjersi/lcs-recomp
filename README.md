@@ -212,7 +212,9 @@ back behind the vehicle 1.5 seconds after the mouse stops (it went
 back after half a second before). `CarCameraReturn` in `[Controls]`
 sets that time, in seconds, or `Never`. The right stick and
 `CenterCamera` give the camera back to the game at once. On foot the
-camera still turns toward where you walk, as on the PSP.
+camera still turns toward where you walk, as on the PSP. Turned toward
+a wall he walks along, the camera moves in toward him, and forward
+walks him where it points, out from the wall.
 
 The game's own Invert Look (pause menu, Controls) and `InvertCameraY`
 in `[Controls]` each invert looking up and down, for the mouse and the

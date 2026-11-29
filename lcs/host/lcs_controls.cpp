@@ -6,6 +6,7 @@
 #include "lcs_frame_limit.hpp"
 
 #include "lcs_render_config.hpp"
+#include "psprecomp/runtime.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -279,7 +280,7 @@ bool lcs_camera_in_use() noexcept {
 void lcs_camera_set_axes(int x, int y) noexcept {
     g_axis_x.store(std::clamp(x, -127, 127), std::memory_order_relaxed);
     g_axis_y.store(std::clamp(y, -127, 127), std::memory_order_relaxed);
-    // Walls, part 1 of 2: on its own probably good enough.
+    // Walls, part 1 of 2: on its own probably good enough (part 2, the way he walks there: lcs_follow_camera_updated).
     // The follow camera pulls itself in toward the player at a wall only while its stick turns it; otherwise it turns
     // away from walls beside him and puts the camera at its full distance, inside the wall, keeping its last place that
     // fitted. A mouse turn is neither, so the camera stood at the wall while its heading turned on, the player walked
@@ -290,6 +291,48 @@ void lcs_camera_set_axes(int x, int y) noexcept {
     if (last != 0 && now_ms() - last <= 300 && lcs_camera_hook_enabled() && !lcs_player_in_vehicle() &&
         !lcs_menu_active())
         lcs_camera_use_stick_path();
+}
+
+// Walls, part 2 of 2: the way the player walks there. Part 1 (lcs_camera_set_axes) is probably good enough on its own;
+// this makes it feel slightly better. The player's control turns him to the stick's angle minus the camera's heading
+// (TheCamera +336, 0x08B833F0; generated_unit_0107 at 0x089B3BF4 and 0x089B3D20), which CCamera::Process measures from
+// the frame's camera after the camera's update. At a wall the follow camera is pulled in along its heading, then its
+// near plane's fit (0x088FC250) pushes the camera out of the wall, along it: measured while walking along a building,
+// 30 to 70 degrees off the heading the mouse or stick had turned it to. Forward walked him that way, along the wall,
+// so the camera stayed pulled in, close enough to look first person, until the wall ended. With the camera stick on,
+// the controls take the follow camera's own heading (beta) instead, so forward walks him where the camera was turned,
+// out from the wall, and the camera comes back out with him. Away from walls the two are the same.
+namespace {
+
+bool g_follow_camera_pending = false;
+float g_follow_camera_aim = 0.0f;      // the controls' heading for beta: TheCamera +336's measure of -(cos, sin)
+float g_follow_camera_heading = 0.0f;  // TheCamera +336's measure of the follow camera's Front
+
+float wrap_angle(float angle) noexcept {
+    constexpr float kPi = 3.14159265f;
+    return std::remainder(angle, 2.0f * kPi);  // -pi .. pi
+}
+
+}  // namespace
+
+void lcs_follow_camera_updated(float beta, float front_x, float front_y) noexcept {
+    g_follow_camera_pending = std::isfinite(beta) && std::isfinite(front_x) && std::isfinite(front_y);
+    // Beta is the angle from +x of the direction from the player to the camera, so the camera looks along
+    // -(cos beta, sin beta).
+    g_follow_camera_aim = std::atan2(-std::cos(beta), -std::sin(beta));
+    g_follow_camera_heading = std::atan2(front_x, front_y);
+}
+
+float lcs_camera_walk_heading(std::uint32_t camera, float heading) noexcept {
+    constexpr std::uint32_t kTheCamera = 0x08B832A0u;
+    constexpr float kSameCamera = 0.0175f;  // one degree
+    if (!g_follow_camera_pending) return heading;
+    g_follow_camera_pending = false;
+    // Only when the frame's camera is the follow camera's own: not between two cameras, nor shaken.
+    if (camera != kTheCamera || !lcs_camera_hook_enabled() || !std::isfinite(heading) ||
+        std::fabs(wrap_angle(heading - g_follow_camera_heading)) > kSameCamera)
+        return heading;
+    return g_follow_camera_aim;
 }
 
 std::uint32_t lcs_accelerate_pad_offset() noexcept {

@@ -8334,6 +8334,9 @@ L_088F3670:
     if (rt.invoke_chained_direct<&recomp_unit_0062_entry, 62u, 17u, 0x088FC250u>(ctx, &aot_mem) && ctx.pc == 0x088F3680u) goto L_088F3680;
     return;
 L_088F3680:
+    lcs::lcs_follow_camera_updated(std::bit_cast<float>(aot_mem.aot_load32(ctx.gpr[20] + static_cast<std::uint32_t>(204))),
+        std::bit_cast<float>(aot_mem.aot_load32(ctx.gpr[20] + static_cast<std::uint32_t>(416))),
+        std::bit_cast<float>(aot_mem.aot_load32(ctx.gpr[20] + static_cast<std::uint32_t>(420))));
     ctx.gpr[31] = (0x088F3688u);
     ctx.gpr[4] = (0u | 0u);
     if (rt.invoke_chained_direct<&recomp_unit_0164_entry, 164u, 524u, 0x08A964B8u>(ctx, &aot_mem) && ctx.pc == 0x088F3688u) goto L_088F3688;
