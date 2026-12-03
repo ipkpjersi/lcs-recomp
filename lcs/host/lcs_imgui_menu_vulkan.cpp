@@ -1,6 +1,6 @@
-// The menus on Vulkan: the main menu, the save list, the options window (F10) and the trainer's line of text, drawn
-// with Dear ImGui into the pass that puts the game's frame on the window, with the window's input from SDL. Windows
-// has lcs_imgui_menu.cpp instead (DX12 and Win32).
+// The menus on Vulkan: the main menu, the save list, the pause menu, the options window (F10) and the trainer's line of
+// text, drawn with Dear ImGui into the pass that puts the game's frame on the window, with the window's input from SDL.
+// Windows has lcs_imgui_menu.cpp instead (DX12 and Win32).
 #include "lcs_imgui_menu.hpp"
 
 #if !defined(_WIN32)
@@ -8,6 +8,7 @@
 #include "lcs_display_menu.hpp"
 #include "lcs_frontend_menu.hpp"
 #include "lcs_frontend_options.hpp"
+#include "lcs_pause_menu.hpp"
 #include "lcs_settings.hpp"
 #include "lcs_settings_list.hpp"
 #include "lcs_settings_menu.hpp"
@@ -298,8 +299,9 @@ bool test_menu_enabled() {
     return enabled;
 }
 
-// A menu that takes the window's input: the main menu, the save list, or the options window.
-bool menu_takes_input() noexcept { return frontend_menu_active() || host_settings_open(); }
+// A menu that takes the window's input: the main menu, the save list, the options window, or the pause menu's row (the
+// game still gets the keys there, for its own pages).
+bool menu_takes_input() noexcept { return frontend_menu_active() || host_settings_open() || pause_menu_visible(); }
 
 // The trainer's line of text (its coordinates), at the top of the screen, as on Windows.
 void draw_trainer_overlay() {

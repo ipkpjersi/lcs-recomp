@@ -486,7 +486,6 @@ void register_options() {
     s.take = [](int v) { lcs_set_frame_rate(static_cast<std::uint32_t>(v)); };
     opts::declare(s);
 
-#if defined(_WIN32)
     s = {};
     s.id = "display.ClassicPause"; s.tab = "Game"; s.group = "Pause menu"; s.title = "Use the classic pause menu";
     s.about = "The game's own pause menu, instead of this one.";
@@ -510,6 +509,7 @@ void register_options() {
         game_page("gamepage.Language", "Language", "The game's language.", 9);
     }
 
+#if defined(_WIN32)
     s = {};
     s.id = "display.RadioWheelSlowMotion"; s.tab = "Game"; s.group = "Radio"; s.title = "Slow motion in the radio and weapon wheels";
     s.about = "Slows the game while a wheel is open: hold Q in a vehicle for the radio, Tab on foot for weapons, or the right stick's button.";

@@ -1,7 +1,5 @@
 #include "lcs_pause_menu.hpp"
 
-#if defined(_WIN32)
-
 #include "display_window.hpp"
 #include "lcs_display_menu.hpp"
 #include "lcs_frontend_options.hpp"
@@ -227,7 +225,11 @@ void pause_menu_open_game_tab(int tab) noexcept { g_open_tab.store(tab); }
 std::string state_time_text(std::int64_t saved_unix) {
     const std::time_t time = static_cast<std::time_t>(saved_unix);
     std::tm local{};
+#if defined(_WIN32)
     localtime_s(&local, &time);
+#else
+    localtime_r(&time, &local);
+#endif
     static const char *const kMonths[] = {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"};
     char text[32];
     std::snprintf(text, sizeof text, "%d %s %02d:%02d", local.tm_mday, kMonths[local.tm_mon % 12], local.tm_hour, local.tm_min);
@@ -377,16 +379,3 @@ void pause_menu_draw() {
 }
 
 }  // namespace lcs
-
-#else
-
-namespace lcs {
-
-std::uint32_t pause_menu_game_tick(psprecomp::Runtime &, std::uint32_t buttons) { return buttons; }
-bool pause_menu_visible() noexcept { return false; }
-void pause_menu_draw() {}
-void pause_menu_open_game_tab(int) noexcept {}
-
-}  // namespace lcs
-
-#endif
