@@ -2138,10 +2138,10 @@ void cmd_present_pass(VulkanState &s, std::uint32_t image_index, VkDescriptorSet
     vkCmdBeginRenderPass(s.command, &begin, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline);
     if (source != VK_NULL_HANDLE) draw_present_layer(s, source, fitted.x, fitted.y, fitted.width, fitted.height, true);
-    // The menus (lcs_imgui_menu_vulkan.cpp: the main menu, the save list, F10's options window), over the game's picture
-    // but under the frame counter, which stays on top, and F10's simple overlay when Dear ImGui can't draw. The main
-    // menu's painting covers the whole window, so drawn last it hid that overlay. Dear ImGui binds its own pipeline:
-    // ours goes back on after it.
+    // The menus (lcs_imgui_menu_vulkan.cpp: the main menu, the save list, the pause menu, F10's options window), over the
+    // game's picture but under the frame counter, which stays on top, and F10's simple overlay when Dear ImGui can't
+    // draw. The main menu's painting covers the whole window, so drawn last it hid that overlay. Dear ImGui binds its
+    // own pipeline: ours goes back on after it.
     if (imgui_menu_wanted()) {
         imgui_menu_record(imgui_target(s), s.command);
         vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline);

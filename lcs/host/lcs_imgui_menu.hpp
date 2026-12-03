@@ -1,7 +1,7 @@
 // The menus' connection to the window and to the frame. Windows: the settings menu (F10's options window) and
-// everything else drawn with Dear ImGui, on DX12. Elsewhere: the main menu, the save list, the settings menu and the
-// trainer's line of text, on Vulkan, with the window's input from SDL (the simple overlay of lcs_display_menu.cpp is
-// left for a window without Vulkan).
+// everything else drawn with Dear ImGui, on DX12. Elsewhere: the main menu, the save list, the pause menu, the settings
+// menu and the trainer's line of text, on Vulkan, with the window's input from SDL (the simple overlay of
+// lcs_display_menu.cpp is left for a window without Vulkan).
 #pragma once
 
 #if defined(_WIN32)

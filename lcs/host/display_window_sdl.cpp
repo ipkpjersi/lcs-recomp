@@ -497,7 +497,13 @@ bool display_window_profile_key_pressed() {
     return pressed;
 }
 
-void display_window_request_close() {}
+// Quit, on the main menu or the pause menu: as if the window's close box were clicked. SDL's queue takes events from any
+// thread, and pump_events sees it as it does that click.
+void display_window_request_close() {
+    SDL_Event event{};
+    event.type = SDL_QUIT;
+    SDL_PushEvent(&event);
+}
 
 bool display_window_closed() { return g_closed; }
 
